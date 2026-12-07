@@ -1,10 +1,11 @@
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
-using Oki.Api.Domain;
+using Oki.Application;
+using Oki.Domain;
 
-namespace Oki.Api.Data;
+namespace Oki.Infrastructure.Persistence;
 
-public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbContext<AppUser>(options)
+public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbContext<AppUser>(options), IAppDbContext
 {
     public DbSet<InvestmentAccount> Accounts => Set<InvestmentAccount>();
     public DbSet<Instrument> Instruments => Set<Instrument>();

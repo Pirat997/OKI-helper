@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Oki.Api.Quotes;
+using Oki.Application.Quotes;
 
 namespace Oki.Api.Tests;
 
@@ -27,8 +27,8 @@ public class ApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("ConnectionStrings:Default", $"Data Source={_db}");
         builder.ConfigureServices(s =>
         {
-            s.RemoveAll<Oki.Api.Quotes.IQuoteProvider>();
-            s.AddSingleton<Oki.Api.Quotes.IQuoteProvider, FakeQuotes>();
+            s.RemoveAll<Oki.Application.Quotes.IQuoteProvider>();
+            s.AddSingleton<Oki.Application.Quotes.IQuoteProvider, FakeQuotes>();
         });
     }
 
@@ -96,7 +96,7 @@ public class ApiTests(ApiFactory f) : IClassFixture<ApiFactory>
         var c = await f.LoginAsync("gone@test.pl");
         using (var scope = f.Services.CreateScope())
         {
-            var db = scope.ServiceProvider.GetRequiredService<Oki.Api.Data.AppDbContext>();
+            var db = scope.ServiceProvider.GetRequiredService<Oki.Infrastructure.Persistence.AppDbContext>();
             db.Users.RemoveRange(db.Users.Where(u => u.Email == "gone@test.pl"));
             await db.SaveChangesAsync();
         }
@@ -169,3 +169,25 @@ public class ApiTests(ApiFactory f) : IClassFixture<ApiFactory>
 
 
 
+
+public class ThrowingQuotes : IQuoteProvider
+{
+    public Task<Quote?> GetQuoteAsync(string s, CancellationToken ct = default) => throw new InvalidCastException("boom");
+    public Task<IReadOnlyList<PricePoint>?> GetHistoryAsync(string s, string range, CancellationToken ct = default) => throw new InvalidCastException("boom");
+}
+
+public class ErrorHandlingTests
+{
+    [Fact]
+    public async Task Unhandled_exceptions_become_problem_details()
+    {
+        using var factory = new ApiFactory().WithWebHostBuilder(b => b.ConfigureServices(s =>
+        {
+            s.RemoveAll<IQuoteProvider>();
+            s.AddSingleton<IQuoteProvider, ThrowingQuotes>();
+        }));
+        var res = await factory.CreateClient().GetAsync("/api/market/overview");
+        Assert.Equal(HttpStatusCode.InternalServerError, res.StatusCode);
+        Assert.Equal("application/problem+json", res.Content.Headers.ContentType?.MediaType);
+    }
+}

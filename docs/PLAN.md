@@ -11,7 +11,7 @@ Update this table when a phase starts/finishes (`todo` → `in progress` → `do
 
 | Phase | Title | Depends on | Status |
 |---|---|---|---|
-| 0 | Architecture & tooling foundation | – | todo |
+| 0 | Architecture & tooling foundation | – | done |
 | 1 | Foundation & security | 0 | todo |
 | 2 | Portfolio management | 1 | todo |
 | 3 | Market data & FX | 2 | todo |

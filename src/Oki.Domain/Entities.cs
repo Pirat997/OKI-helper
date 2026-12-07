@@ -1,16 +1,9 @@
-using Microsoft.AspNetCore.Identity;
-
-namespace Oki.Api.Domain;
+namespace Oki.Domain;
 
 public enum AccountType { IKE, IKZE, OKI }
 public enum Market { GPW, US, Other }
 public enum InstrumentType { Stock, ETF, Bond }
 public enum TransactionType { Deposit, Withdrawal, Buy, Sell, Dividend, Fee }
-
-public class AppUser : IdentityUser
-{
-    public string? DisplayName { get; set; }
-}
 
 public class InvestmentAccount
 {

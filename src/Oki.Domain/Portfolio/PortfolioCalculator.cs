@@ -1,6 +1,6 @@
-using Oki.Api.Domain;
+using Oki.Domain;
 
-namespace Oki.Api.Portfolio;
+namespace Oki.Domain.Portfolio;
 
 public record PositionResult(int InstrumentId, decimal Quantity, decimal AverageCost, decimal CostBasis);
 

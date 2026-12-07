@@ -2,7 +2,7 @@
 
 Run API: `dotnet run --project src/Oki.Api` (http://localhost:5241, SQLite file `oki.db` created automatically)
 Run web: `cd web; npm run dev` (http://localhost:5173, proxies /api to the API)
-Tests: `dotnet test`
+Tests: `dotnet test` (API + domain), `cd web; npm test` (Vitest)
 
 Set a real `Jwt:Key` (env `Jwt__Key`) outside local development.
 
@@ -10,5 +10,5 @@ Development plan / roadmap: [docs/PLAN.md](docs/PLAN.md). Agent & contributor gu
 
 ## Database
 SQLite file: src/Oki.Api/oki.db. Migrations are applied automatically on startup (existing databases created before migrations are baselined).
-Add a migration after changing entities: `dotnet tool restore` then `dotnet dotnet-ef migrations add <Name> --project src/Oki.Api -o Data/Migrations`.
+Add a migration after changing entities: `dotnet tool restore` then `dotnet dotnet-ef migrations add <Name> --project src/Oki.Infrastructure --startup-project src/Oki.Api -o Persistence/Migrations`.
 View data with DB Browser for SQLite or the VS Code 'SQLite Viewer' extension (SSMS can't open SQLite).

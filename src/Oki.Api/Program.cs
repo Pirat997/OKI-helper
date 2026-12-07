@@ -4,15 +4,31 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
-using Oki.Api.Data;
-using Oki.Api.Domain;
+using Oki.Api;
 using Oki.Api.Endpoints;
-using Oki.Api.Quotes;
+using Oki.Application;
+using Oki.Application.Quotes;
+using Oki.Infrastructure;
+using Oki.Infrastructure.Persistence;
+using Oki.Infrastructure.Quotes;
+using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddDbContext<AppDbContext>(o =>
-    o.UseSqlite(builder.Configuration.GetConnectionString("Default")));
+builder.Host.UseSerilog((ctx, services, cfg) => cfg
+    .ReadFrom.Configuration(ctx.Configuration)
+    .Enrich.FromLogContext()
+    .WriteTo.Console()
+    .WriteTo.File("logs/oki-.log", rollingInterval: RollingInterval.Day, retainedFileCountLimit: 14));
+
+builder.Services.AddInfrastructure(builder.Configuration.GetConnectionString("Default"));
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ICurrentUser, CurrentUser>();
+builder.Services.AddScoped<AccountService>();
+builder.Services.AddScoped<InstrumentService>();
+builder.Services.AddScoped<TransactionService>();
+builder.Services.AddScoped<MarketService>();
+builder.Services.AddProblemDetails();
 
 builder.Services.AddIdentityCore<AppUser>(o =>
 {
@@ -59,6 +75,10 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
     await scope.ServiceProvider.GetRequiredService<AppDbContext>().MigrateWithBaselineAsync();
 
+app.UseExceptionHandler();
+app.UseStatusCodePages();
+app.UseExceptionHandler();
+app.UseStatusCodePages();
 if (app.Environment.IsDevelopment()) app.MapOpenApi();
 
 app.UseAuthentication();

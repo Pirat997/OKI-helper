@@ -1,0 +1,21 @@
+namespace Oki.Application.Quotes;
+
+public record Quote(string Symbol, string Name, string Currency, decimal Price, decimal? PreviousClose, DateTimeOffset? Time)
+{
+    public decimal? Change => PreviousClose is > 0 ? Price - PreviousClose : null;
+    public decimal? ChangePercent => PreviousClose is > 0 ? (Price - PreviousClose) / PreviousClose * 100 : null;
+}
+
+public record PricePoint(DateOnly Date, decimal Close);
+
+public interface IQuoteProvider
+{
+    Task<Quote?> GetQuoteAsync(string providerSymbol, CancellationToken ct = default);
+    Task<IReadOnlyList<PricePoint>?> GetHistoryAsync(string providerSymbol, string range, CancellationToken ct = default);
+}
+
+public static class HistoryRanges
+{
+    private static readonly HashSet<string> Valid = ["1m", "6m", "1y", "5y", "max"];
+    public static bool IsValid(string range) => Valid.Contains(range);
+}

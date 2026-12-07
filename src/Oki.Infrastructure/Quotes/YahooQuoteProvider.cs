@@ -1,21 +1,9 @@
 using System.Text.Json;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
+using Oki.Application.Quotes;
 
-namespace Oki.Api.Quotes;
-
-public record Quote(string Symbol, string Name, string Currency, decimal Price, decimal? PreviousClose, DateTimeOffset? Time)
-{
-    public decimal? Change => PreviousClose is > 0 ? Price - PreviousClose : null;
-    public decimal? ChangePercent => PreviousClose is > 0 ? (Price - PreviousClose) / PreviousClose * 100 : null;
-}
-
-public record PricePoint(DateOnly Date, decimal Close);
-
-public interface IQuoteProvider
-{
-    Task<Quote?> GetQuoteAsync(string providerSymbol, CancellationToken ct = default);
-    Task<IReadOnlyList<PricePoint>?> GetHistoryAsync(string providerSymbol, string range, CancellationToken ct = default);
-}
+namespace Oki.Infrastructure.Quotes;
 
 // Unofficial, delayed data; kept behind IQuoteProvider so it can be swapped.
 public class YahooQuoteProvider(HttpClient http, IMemoryCache cache, ILogger<YahooQuoteProvider> log) : IQuoteProvider
@@ -54,8 +42,6 @@ public class YahooQuoteProvider(HttpClient http, IMemoryCache cache, ILogger<Yah
         ["1m"] = ("1mo", "1d"), ["6m"] = ("6mo", "1d"), ["1y"] = ("1y", "1d"),
         ["5y"] = ("5y", "1wk"), ["max"] = ("max", "1mo"),
     };
-
-    public static bool IsValidRange(string range) => Ranges.ContainsKey(range);
 
     public async Task<IReadOnlyList<PricePoint>?> GetHistoryAsync(string providerSymbol, string range, CancellationToken ct = default)
     {

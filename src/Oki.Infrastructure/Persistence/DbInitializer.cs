@@ -2,7 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 
-namespace Oki.Api.Data;
+namespace Oki.Infrastructure.Persistence;
 
 public static class DbInitializer
 {

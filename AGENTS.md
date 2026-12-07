@@ -12,9 +12,9 @@ Personal, multi-user web app to manage Polish retirement/investment accounts: **
 ## 2. Stack
 | Layer | Tech |
 |---|---|
-| API | ASP.NET Core 10 minimal APIs (`src/Oki.Api`), EF Core 10 + SQLite, ASP.NET Identity (core) + JWT bearer |
-| Web | React 19 + TypeScript, Vite 8, React Router 7, TanStack Query 5, Recharts (`web/`) |
-| Tests | xUnit + `WebApplicationFactory` (`tests/Oki.Api.Tests`) |
+| API | ASP.NET Core 10 minimal APIs, light Clean Architecture (`Oki.Domain` / `Oki.Application` / `Oki.Infrastructure` / `Oki.Api`), EF Core 10 + SQLite, ASP.NET Identity (core) + JWT bearer, Serilog (console + `logs/oki-.log`), ProblemDetails |
+| Web | React 19 + TypeScript, Vite 8, React Router 7, TanStack Query 5, Recharts, Tailwind v4 (utilities only, no preflight yet), Vitest (`web/`) |
+| Tests | xUnit: `tests/Oki.Domain.Tests` (pure calculators), `tests/Oki.Api.Tests` (`WebApplicationFactory`); Vitest in `web/` |
 | Market data | Yahoo Finance unofficial chart endpoint behind `IQuoteProvider` (delayed, free, may break) |
 
 Environment: Windows, PowerShell. .NET SDK 10, Node 22.
@@ -23,10 +23,11 @@ Environment: Windows, PowerShell. .NET SDK 10, Node 22.
 ```powershell
 dotnet run --project src\Oki.Api      # API  http://localhost:5241 (creates/migrates src\Oki.Api\oki.db)
 cd web; npm install; npm run dev      # Web  http://localhost:5173 (Vite proxies /api -> :5241)
-dotnet test                           # 13+ tests, use temp SQLite DBs and a fake quote provider
+dotnet test                           # 14+ tests, use temp SQLite DBs and a fake quote provider
 cd web; npm run build                 # tsc + vite build (delete web\dist afterwards; it is git-ignored)
 dotnet tool restore
-dotnet dotnet-ef migrations add <Name> --project src/Oki.Api -o Data/Migrations   # after changing entities
+dotnet dotnet-ef migrations add <Name> --project src/Oki.Infrastructure --startup-project src/Oki.Api -o Persistence/Migrations   # after changing entities
+cd web; npm test                        # Vitest + Testing Library
 ```
 Gotchas:
 - Stop the running API before `dotnet test`/build (locked `Oki.Api.exe`).
@@ -36,23 +37,27 @@ Gotchas:
 
 ## 4. Repository layout
 ```
-src/Oki.Api/
-  Program.cs                 DI, auth (JWT), JSON enums as strings, migrations on startup, endpoint mapping
-  Domain/Entities.cs         AppUser, InvestmentAccount, Instrument, Transaction + enums
-  Data/AppDbContext.cs       EF model (enums stored as strings, unique indexes)
-  Data/DbInitializer.cs      Migrate + baseline for DBs created before migrations existed
-  Data/Migrations/           EF migrations (InitialCreate)
-  Endpoints/                 AuthEndpoints, AccountEndpoints, InstrumentEndpoints, TransactionEndpoints, MarketEndpoints
-  Portfolio/PortfolioCalculator.cs   Pure logic: cash, positions, weighted-average cost, realized P/L
-  Quotes/Quotes.cs           IQuoteProvider, YahooQuoteProvider (cache: quote 1 min, history 10 min)
-tests/Oki.Api.Tests/         ApiTests.cs (auth, accounts, instruments, market), TransactionTests.cs (calculator + API)
+src/Oki.Domain/             Entities + enums, Portfolio/PortfolioCalculator (pure logic). No dependencies.
+src/Oki.Application/        Ports (IAppDbContext, IClock, ICurrentUser, IQuoteProvider + Quote/PricePoint), Result<T>,
+                            services: AccountService, InstrumentService, TransactionService, MarketService (default market list)
+src/Oki.Infrastructure/     Persistence/ (AppDbContext, AppUser, DbInitializer, Migrations/), Quotes/YahooQuoteProvider
+                            (cache: quote 1 min, history 10 min), SystemClock, DependencyInjection.AddInfrastructure
+src/Oki.Api/                Composition root + HTTP only
+  Program.cs                DI, Serilog, ProblemDetails/exception handler, auth (JWT), migrations on startup, endpoint mapping
+  CurrentUser.cs            ICurrentUser from the JWT NameIdentifier claim
+  Endpoints/                Thin endpoints calling Application services; ResultExtensions maps Result<T> -> HTTP
+                            (Invalid 400, NotFound 404, Conflict 409 {error}, Unavailable 502); AuthEndpoints (Identity/JWT) lives here
+tests/Oki.Domain.Tests/     PortfolioCalculatorTests
+tests/Oki.Api.Tests/        ApiTests.cs (auth, accounts, instruments, market, error handling), TransactionTests.cs (API)
 web/src/
-  api.ts                     Typed fetch client, auth token in localStorage ("oki.auth"), 401 -> /login
-  App.tsx                    Routes + layout (public vs authenticated)
-  pages/                     HomePage, StockPage, LoginPage, AccountsPage, AccountDetailPage, InstrumentsPage
-  style.css                  Dark theme (single global stylesheet)
+  api.ts                    Typed fetch client, auth token in localStorage ("oki.auth"), 401 -> /login
+  App.tsx                   Routes (public vs authenticated)
+  Layout.tsx                Sidebar layout (Tailwind utilities); Layout.test.tsx = Vitest + Testing Library example
+  pages/                    HomePage, StockPage, LoginPage, AccountsPage, AccountDetailPage, InstrumentsPage
+  style.css                 Tailwind v4 theme tokens (dark) + legacy global stylesheet (migrate to utilities gradually)
 ```
-Namespace note: the `Market` enum exists in `Oki.Api.Domain`, so the quotes namespace is `Oki.Api.Quotes` (not `...Market`).
+Dependency rule: Api -> Infrastructure -> Application -> Domain. Domain/Application never reference Identity or ASP.NET.
+Services get the current user through `ICurrentUser`, never from `HttpContext`.
 
 ## 5. Domain rules & conventions
 - **Ownership:** every account belongs to one user; all account/transaction queries filter by the JWT `NameIdentifier`. Non-owned resources return **404**, not 403.
@@ -93,6 +98,7 @@ Done:
 - [x] Public home page with live-ish quotes (GPW, US stocks, popular ETFs) and per-symbol price history chart
 - [x] Transactions + positions + average cost + account summary page
 - [x] EF Core migrations with baseline for legacy DBs
+- [x] Phase 0: Domain/Application/Infrastructure split, Serilog, ProblemDetails, IClock/ICurrentUser, Tailwind v4 sidebar layout, Vitest
 
 ## 8. Roadmap (suggested order)
 See [docs/PLAN.md](docs/PLAN.md) for the authoritative phased plan; the list below is the original short roadmap.
@@ -111,3 +117,4 @@ See [docs/PLAN.md](docs/PLAN.md) for the authoritative phased plan; the list bel
 - Instrument catalog is shared and editable by every user (acceptable for personal use; restrict before opening to the public).
 - JWT stored in `localStorage` (simple; revisit if exposed publicly).
 - Single SQLite file; fine for personal use.
+- Migration snapshot entity names were renamed in Phase 0 (`Oki.Domain.*`, `Oki.Infrastructure.Persistence.AppUser`); migration IDs are unchanged. Tailwind preflight is not enabled yet, so legacy CSS and utilities coexist.

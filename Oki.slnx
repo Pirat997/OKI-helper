@@ -1,8 +1,12 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Oki.Api/Oki.Api.csproj" />
+    <Project Path="src/Oki.Application/Oki.Application.csproj" />
+    <Project Path="src/Oki.Domain/Oki.Domain.csproj" />
+    <Project Path="src/Oki.Infrastructure/Oki.Infrastructure.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Oki.Api.Tests/Oki.Api.Tests.csproj" />
+    <Project Path="tests/Oki.Domain.Tests/Oki.Domain.Tests.csproj" />
   </Folder>
 </Solution>
