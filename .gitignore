@@ -1,0 +1,11 @@
+bin/
+obj/
+*.db
+node_modules/
+dist/
+*.db-shm
+*.db-wal
+*.db.bak
+.vs/
+*.user
+logs/

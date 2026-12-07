@@ -1,0 +1,113 @@
+# AGENTS.md — OKI Investments
+
+Guidance for AI coding agents (Copilot, Claude, Cursor, etc.) and humans. Read this first. Keep it updated when you finish a feature (update "Status" and "Roadmap").
+The full phased development plan (architecture, phases 0–11, decisions vs the PRD) lives in [docs/PLAN.md](docs/PLAN.md); keep both in sync.
+
+## 1. Product
+Personal, multi-user web app to manage Polish retirement/investment accounts: **IKE, IKZE and OKI** (OKI starts 2027-01-01). Users track stocks, ETFs and Polish treasury bonds, see near-live (delayed) prices for Warsaw (GPW) and USA, and (future) follow a **GEM (Global Equities Momentum)** strategy guide for OKI.
+- Goal of the author: learn ASP.NET + React/TypeScript (works with Vue at work). Prefer clear, idiomatic code over clever abstractions.
+- Local-only for now. **Do not deploy anything** unless asked. Future target: free/cheap single VPS or Fly.io with Docker + HTTPS.
+- Not financial advice; show disclaimers on strategy features.
+
+## 2. Stack
+| Layer | Tech |
+|---|---|
+| API | ASP.NET Core 10 minimal APIs (`src/Oki.Api`), EF Core 10 + SQLite, ASP.NET Identity (core) + JWT bearer |
+| Web | React 19 + TypeScript, Vite 8, React Router 7, TanStack Query 5, Recharts (`web/`) |
+| Tests | xUnit + `WebApplicationFactory` (`tests/Oki.Api.Tests`) |
+| Market data | Yahoo Finance unofficial chart endpoint behind `IQuoteProvider` (delayed, free, may break) |
+
+Environment: Windows, PowerShell. .NET SDK 10, Node 22.
+
+## 3. Run / test / build
+```powershell
+dotnet run --project src\Oki.Api      # API  http://localhost:5241 (creates/migrates src\Oki.Api\oki.db)
+cd web; npm install; npm run dev      # Web  http://localhost:5173 (Vite proxies /api -> :5241)
+dotnet test                           # 13+ tests, use temp SQLite DBs and a fake quote provider
+cd web; npm run build                 # tsc + vite build (delete web\dist afterwards; it is git-ignored)
+dotnet tool restore
+dotnet dotnet-ef migrations add <Name> --project src/Oki.Api -o Data/Migrations   # after changing entities
+```
+Gotchas:
+- Stop the running API before `dotnet test`/build (locked `Oki.Api.exe`).
+- Never delete `oki.db` to "fix" things: it holds real user data. A JWT for a deleted user is rejected with 401.
+- Don't use `Stop-Process -Name`; kill by PID.
+- SSMS cannot open SQLite. Use DB Browser for SQLite / VS Code SQLite Viewer.
+
+## 4. Repository layout
+```
+src/Oki.Api/
+  Program.cs                 DI, auth (JWT), JSON enums as strings, migrations on startup, endpoint mapping
+  Domain/Entities.cs         AppUser, InvestmentAccount, Instrument, Transaction + enums
+  Data/AppDbContext.cs       EF model (enums stored as strings, unique indexes)
+  Data/DbInitializer.cs      Migrate + baseline for DBs created before migrations existed
+  Data/Migrations/           EF migrations (InitialCreate)
+  Endpoints/                 AuthEndpoints, AccountEndpoints, InstrumentEndpoints, TransactionEndpoints, MarketEndpoints
+  Portfolio/PortfolioCalculator.cs   Pure logic: cash, positions, weighted-average cost, realized P/L
+  Quotes/Quotes.cs           IQuoteProvider, YahooQuoteProvider (cache: quote 1 min, history 10 min)
+tests/Oki.Api.Tests/         ApiTests.cs (auth, accounts, instruments, market), TransactionTests.cs (calculator + API)
+web/src/
+  api.ts                     Typed fetch client, auth token in localStorage ("oki.auth"), 401 -> /login
+  App.tsx                    Routes + layout (public vs authenticated)
+  pages/                     HomePage, StockPage, LoginPage, AccountsPage, AccountDetailPage, InstrumentsPage
+  style.css                  Dark theme (single global stylesheet)
+```
+Namespace note: the `Market` enum exists in `Oki.Api.Domain`, so the quotes namespace is `Oki.Api.Quotes` (not `...Market`).
+
+## 5. Domain rules & conventions
+- **Ownership:** every account belongs to one user; all account/transaction queries filter by the JWT `NameIdentifier`. Non-owned resources return **404**, not 403.
+- **One account per type per user** (IKE, IKZE, OKI): unique index `(UserId, Type)`; duplicate -> 409.
+- **Instruments** are a shared catalog (any logged-in user can edit). Unique `(Symbol, Market)`; symbol/ISIN/currency upper-cased. Cannot delete an instrument used by transactions (409).
+- **Transactions:** `Deposit | Withdrawal | Buy | Sell | Dividend | Fee`.
+  - Deposit/Withdrawal/Fee/Dividend use `Amount` (>0); Dividend requires an instrument.
+  - Buy/Sell use `Quantity`, `Price`, `Commission`; `Amount` is stored as gross (qty*price).
+  - Cost method: **weighted average**. Buy commission is added to cost basis; sell commission reduces realized P/L.
+  - Selling more than held (chronologically by date, then id) -> 409. Deleting a transaction that would make a later sell invalid -> 409. Positions are always **derived**, never stored.
+  - All amounts are currently treated as **PLN** (no FX yet).
+- **API style:** minimal APIs grouped under `/api/...`, `RequireAuthorization()` on private groups, validation via `Results.ValidationProblem` (400), conflicts via `Results.Conflict(new { error })`. Frontend `api.ts` surfaces `error` / validation messages.
+- **Frontend style:** function components + hooks, TanStack Query for server state (invalidate query keys after mutations), no global state library, plain CSS classes. Keep API types in `api.ts` in sync with DTOs.
+- **Auth:** password min 8 chars; JWT 7 days; key in `Jwt:Key` (dev default in appsettings.json — override via `Jwt__Key` env outside local use).
+- **Migrations are mandatory** for any entity change; startup applies them automatically.
+- **Tests:** add/extend tests with every feature. Use `ApiFactory` (temp DB, fake `IQuoteProvider`); never hit the network in tests.
+- Comment only non-obvious code. Make surgical changes; don't refactor unrelated code.
+
+## 6. API surface (current)
+| Method & path | Auth | Notes |
+|---|---|---|
+| POST `/api/auth/register`, `/api/auth/login` | no | returns `{token,email,displayName}` |
+| GET `/api/market/overview` | no | 19 default instruments (GPW/US stocks, ETFs incl. UCITS in EUR) with price, change, % |
+| GET `/api/market/history/{symbol}?range=1m\|6m\|1y\|5y\|max` | no | only known default symbols (not an open proxy) |
+| GET/POST `/api/accounts`, GET/PUT/DELETE `/api/accounts/{id}` | yes | |
+| GET/POST `/api/instruments`, PUT/DELETE `/api/instruments/{id}` | yes | `?q=` search, `?type=` filter |
+| GET/POST `/api/accounts/{id}/transactions`, DELETE `.../transactions/{txId}` | yes | |
+| GET `/api/accounts/{id}/summary` | yes | cash, deposits, withdrawals, dividends, fees, realized P/L, positions |
+
+Default market list lives in `Endpoints/MarketEndpoints.cs` (`Defaults`, with Yahoo symbols like `PKN.WA`, `VWCE.DE`).
+
+## 7. Status
+Done:
+- [x] Scaffold (API + React/TS + SQLite + tests), dark theme
+- [x] Multi-user register/login (JWT), reject tokens of deleted users
+- [x] Accounts CRUD (IKE/IKZE/OKI)
+- [x] Instruments catalog CRUD
+- [x] Public home page with live-ish quotes (GPW, US stocks, popular ETFs) and per-symbol price history chart
+- [x] Transactions + positions + average cost + account summary page
+- [x] EF Core migrations with baseline for legacy DBs
+
+## 8. Roadmap (suggested order)
+See [docs/PLAN.md](docs/PLAN.md) for the authoritative phased plan; the list below is the original short roadmap.
+1. **Dashboard / valuation:** current value and unrealized P/L per position/account using quotes for held instruments (not just the default list); allocation chart; total across accounts. Needs a mapping from `Instrument` -> provider symbol (add `ProviderSymbol` column + migration, or derive from market suffix: GPW `.WA`, US none).
+2. **FX:** NBP API rates (`api.nbp.pl`), per-transaction `FxRate`/currency, PLN base valuation of USD/EUR instruments.
+3. **Yearly limits:** IKE/IKZE annual deposit limits as editable config per year (limits change yearly; do not hardcode), progress bars, warnings on deposit. OKI rules as config (final legal details unverified; check closer to 2027).
+4. **Polish treasury bonds:** series (EDO, COI, ROR, DOR, TOS...), purchase date, first-year rate, margin/inflation indexation, early-redemption fee, current value, maturity/coupon calendar.
+5. **GEM guide for OKI:** monthly 12-month momentum of US equities vs ex-US equities vs bonds/T-bills (configurable tickers, UCITS equivalents available in Poland), current signal, rebalance suggestion vs holdings, signal history, disclaimer.
+6. **Quality:** edit transactions (PUT), CSV import/export, account balance history snapshots + portfolio value chart, XIRR, pagination, frontend tests (Vitest), better error/loading states, i18n (PL/EN), responsive/PWA, Serilog logging, rate limiting.
+7. **Quote provider hardening:** background refresh + persistent price cache; alternate providers (Stooq, Twelve Data) behind `IQuoteProvider`; handle provider outages gracefully.
+8. **Deployment (only when asked):** multi-stage Dockerfile (API serves built SPA from `web/dist`), Caddy for HTTPS, SQLite on a persistent volume + nightly backup, GitHub Actions CI/CD, strong `Jwt__Key` from env, CORS locked down.
+
+## 9. Known limitations / decisions
+- Yahoo endpoint is unofficial and may rate-limit or change; quotes are delayed and cached 1 min.
+- No FX: all monetary values assumed PLN.
+- Instrument catalog is shared and editable by every user (acceptable for personal use; restrict before opening to the public).
+- JWT stored in `localStorage` (simple; revisit if exposed publicly).
+- Single SQLite file; fine for personal use.
