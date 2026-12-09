@@ -196,6 +196,13 @@ Rules carried over from AGENTS.md: migrations mandatory, positions derived (neve
 
 - Multi-stage Dockerfile (API serves `web/dist`), Caddy HTTPS, env-based secrets (`Jwt__Key`, `Encryption__Key`),
   PostgreSQL provider + migration path (or SQLite on volume), nightly backups, GitHub Actions CI, locked-down CORS.
+- Security carry-overs from Phase 1:
+  - Secrets: keep `Jwt__Key` and `Encryption__Key` in a secrets manager (or at least host env/secret files), never in the repo; back the encryption key up separately (losing it makes encrypted data unreadable).
+  - Fail startup outside Development when `Jwt:Key` is missing or still the dev default (already enforced for `Encryption:Key`).
+  - Encryption key rotation: support several key versions (`v1:`, `v2:`, ...), decrypt with the matching key, re-encrypt on write plus a re-encryption job.
+  - Dependency and vulnerability scanning in CI (`dotnet list package --vulnerable`, `npm audit`, Dependabot).
+  - Rate limiting behind the reverse proxy: configure forwarded headers so limits use the real client IP.
+  - Revisit JWT in `localStorage` (httpOnly cookie or refresh tokens + short access tokens) and role changes only applying after token expiry.
 
 ## Future roadmap (from PRD)
 
