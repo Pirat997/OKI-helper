@@ -1,81 +1,102 @@
 using Microsoft.EntityFrameworkCore;
 using Oki.Application.Quotes;
 using Oki.Domain;
-using Oki.Domain.Portfolio;
 
 namespace Oki.Application;
 
 public record SnapshotDto(DateOnly Date, decimal Value, decimal Cost, decimal Cash, string Currency);
 public record RefreshResultDto(int PriceBars, int FxRates, int Snapshots);
 
-public class MarketDataService(IAppDbContext db, ICurrentUser user, IQuoteProvider quotes, IFxProvider fxProvider, IClock clock)
+public class MarketDataService(IAppDbContext db, ICurrentUser user, IQuoteProvider quotes, IFxProvider fxProvider,
+    ValuationService valuation, IClock clock)
 {
-    public async Task<RefreshResultDto> RefreshAsync(CancellationToken ct = default)
+    // Scheduled refresh: every instrument and every account.
+    public Task<RefreshResultDto> RefreshAllAsync(CancellationToken ct = default) => RefreshAsync(null, ct);
+
+    // On-demand refresh: only the caller's instruments and accounts, so one user can't trigger provider calls for the whole catalog.
+    public Task<RefreshResultDto> RefreshForCurrentUserAsync(CancellationToken ct = default) => RefreshAsync(user.UserId, ct);
+
+    private async Task<RefreshResultDto> RefreshAsync(string? userId, CancellationToken ct)
     {
-        var today = clock.Today;
-        var priceBars = 0;
-        var instruments = await db.Instruments.ToListAsync(ct);
+        var accounts = await db.Accounts.Where(a => userId == null || a.UserId == userId).ToListAsync(ct);
+        var accountIds = accounts.Select(a => a.Id).ToList();
+
+        var instrumentQuery = db.Instruments.AsQueryable();
+        if (userId is not null)
+        {
+            var usedIds = await db.Transactions.Where(t => accountIds.Contains(t.AccountId) && t.InstrumentId != null)
+                .Select(t => t.InstrumentId!.Value).Distinct().ToListAsync(ct);
+            instrumentQuery = instrumentQuery.Where(i => usedIds.Contains(i.Id));
+        }
+
+        var bars = await RefreshPriceBarsAsync(await instrumentQuery.ToListAsync(ct), ct);
+        var fx = await RefreshFxAsync(ct);
+        var snapshots = await RefreshSnapshotsAsync(accounts, ct);
+        return new RefreshResultDto(bars, fx, snapshots);
+    }
+
+    private async Task<int> RefreshPriceBarsAsync(IReadOnlyList<Instrument> instruments, CancellationToken ct)
+    {
+        var added = 0;
         foreach (var instrument in instruments)
         {
-            var providerSymbol = instrument.ProviderSymbol ?? InstrumentService.DefaultProviderSymbol(instrument.Market, instrument.Symbol);
-            var history = await quotes.GetHistoryAsync(providerSymbol, "1m", ct);
+            var existing = (await db.PriceBars.Where(p => p.InstrumentId == instrument.Id).Select(p => p.Date).ToListAsync(ct)).ToHashSet();
+            // A year of history backfills an instrument without bars; afterwards a month overlaps enough to close gaps.
+            var history = await quotes.GetHistoryAsync(
+                instrument.ProviderSymbol ?? InstrumentService.DefaultProviderSymbol(instrument.Market, instrument.Symbol),
+                existing.Count == 0 ? "1y" : "1m", ct);
             if (history is null) continue;
             foreach (var point in history)
             {
-                var existing = await db.PriceBars.FirstOrDefaultAsync(p => p.InstrumentId == instrument.Id && p.Date == point.Date, ct);
-                if (existing is null)
+                if (!existing.Add(point.Date)) continue;
+                db.PriceBars.Add(new PriceBar
                 {
-                    db.PriceBars.Add(new PriceBar
-                    {
-                        InstrumentId = instrument.Id, Date = point.Date, Close = point.Close,
-                        AdjClose = point.Close, Currency = instrument.Currency, Source = "Yahoo/Stooq"
-                    });
-                    priceBars++;
-                }
+                    InstrumentId = instrument.Id, Date = point.Date, Close = point.Close,
+                    AdjClose = point.Close, Currency = instrument.Currency, Source = "Provider",
+                });
+                added++;
             }
         }
-
-        var fxRates = 0;
-        var rates = await fxProvider.GetRatesAsync(today, ct);
-        foreach (var rate in rates)
-        {
-            if (!await db.FxRates.AnyAsync(r => r.Currency == rate.Currency && r.Date == today, ct))
-            {
-                db.FxRates.Add(new FxRate { Currency = rate.Currency, Date = today, Mid = rate.Mid });
-                fxRates++;
-            }
-        }
-
         await db.SaveChangesAsync(ct);
+        return added;
+    }
 
-        var snapshotCount = 0;
-        var accounts = await db.Accounts.ToListAsync(ct);
+    private async Task<int> RefreshFxAsync(CancellationToken ct)
+    {
+        var today = clock.Today;
+        var known = (await db.FxRates.Where(r => r.Date == today).Select(r => r.Currency).ToListAsync(ct)).ToHashSet();
+        var added = 0;
+        foreach (var rate in await fxProvider.GetRatesAsync(today, ct))
+        {
+            if (!known.Add(rate.Currency)) continue;
+            db.FxRates.Add(new FxRate { Currency = rate.Currency, Date = today, Mid = rate.Mid });
+            added++;
+        }
+        await db.SaveChangesAsync(ct);
+        return added;
+    }
+
+    private async Task<int> RefreshSnapshotsAsync(IReadOnlyList<InvestmentAccount> accounts, CancellationToken ct)
+    {
+        var today = clock.Today;
+        var added = 0;
         foreach (var account in accounts)
         {
-            var txs = await db.Transactions.Where(t => t.AccountId == account.Id).ToListAsync(ct);
-            var summary = PortfolioCalculator.Calculate(txs);
-            var marketValue = 0m;
-            foreach (var position in summary.Positions)
+            var v = await valuation.ValueAccountForSnapshotAsync(account, ct);
+            var snapshot = await db.PortfolioSnapshots.FirstOrDefaultAsync(s => s.AccountId == account.Id && s.Date == today, ct);
+            if (snapshot is null)
             {
-                var instrument = await db.Instruments.FindAsync([position.InstrumentId], ct);
-                if (instrument is null) continue;
-                var providerSymbol = instrument.ProviderSymbol ?? InstrumentService.DefaultProviderSymbol(instrument.Market, instrument.Symbol);
-                var quote = await quotes.GetQuoteAsync(providerSymbol, ct);
-                if (quote is not null) marketValue += position.Quantity * quote.Price;
-                else marketValue += position.CostBasis;
+                snapshot = new PortfolioSnapshot { AccountId = account.Id, Date = today };
+                db.PortfolioSnapshots.Add(snapshot);
+                added++;
             }
-            var value = summary.Cash + marketValue;
-            var cost = summary.Positions.Sum(p => p.CostBasis);
-            if (await db.PortfolioSnapshots.AnyAsync(s => s.AccountId == account.Id && s.Date == today, ct)) continue;
-            db.PortfolioSnapshots.Add(new PortfolioSnapshot
-            {
-                AccountId = account.Id, Date = today, Value = value, Cost = cost,
-                Cash = summary.Cash, Currency = account.Currency
-            });
-            snapshotCount++;
+            snapshot.Value = v.Cash + (v.MarketValue ?? v.CostBasis);
+            snapshot.Cost = v.CostBasis;
+            snapshot.Cash = v.Cash;
+            snapshot.Currency = v.Currency;
         }
         await db.SaveChangesAsync(ct);
-        return new RefreshResultDto(priceBars, fxRates, snapshotCount);
+        return added;
     }
 
     public async Task<Result<IReadOnlyList<SnapshotDto>>> SnapshotsAsync(int accountId, int days, CancellationToken ct = default)

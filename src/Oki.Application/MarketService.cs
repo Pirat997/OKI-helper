@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Oki.Application.Quotes;
+using Oki.Domain;
 
 namespace Oki.Application;
 
@@ -33,29 +34,42 @@ public class MarketService(IQuoteProvider quotes, IAppDbContext db)
         new("ETFBM40TR", "Beta ETF mWIG40TR", "GPW", "ETF", "ETFBM40TR.WA", "PLN"),
     ];
 
+
+    // Live quotes are fetched in parallel (providers are thread-safe); the DbContext is only used sequentially.
+    // Persisted price bars are an outage fallback only, so a successful provider call always wins.
     public async Task<IReadOnlyList<MarketItem>> OverviewAsync(CancellationToken ct)
     {
-        return await Task.WhenAll(Defaults.Select(async d =>
+        var live = await Task.WhenAll(Defaults.Select(d => quotes.GetQuoteAsync(d.ProviderSymbol, ct)));
+        var items = new List<MarketItem>();
+        for (var n = 0; n < Defaults.Length; n++)
         {
-            var instrument = await db.Instruments.FirstOrDefaultAsync(i => i.ProviderSymbol == d.ProviderSymbol || i.Symbol == d.Symbol, ct);
-            if (instrument is not null)
+            var d = Defaults[n];
+            var q = live[n];
+            if (q is not null)
             {
-                var bar = await db.PriceBars.Where(p => p.InstrumentId == instrument.Id)
-                    .OrderByDescending(p => p.Date).FirstOrDefaultAsync(ct);
-                if (bar is not null)
-                {
-                    var previous = await db.PriceBars.Where(p => p.InstrumentId == instrument.Id && p.Date < bar.Date)
-                        .OrderByDescending(p => p.Date).Select(p => (decimal?)(p.AdjClose ?? p.Close)).FirstOrDefaultAsync(ct);
-                    var change = previous is > 0 ? bar.Close - previous : null;
-                    var changePct = previous is > 0 ? (bar.Close - previous) / previous * 100 : null;
-                    return new MarketItem(d.Symbol, d.Name, d.Market, d.Type, bar.Currency,
-                        bar.Close, change, changePct, null);
-                }
+                items.Add(new MarketItem(d.Symbol, d.Name, d.Market, d.Type, q.Currency, q.Price, q.Change, q.ChangePercent, q.Time));
+                continue;
             }
-            var q = await quotes.GetQuoteAsync(d.ProviderSymbol, ct);
-            return new MarketItem(d.Symbol, d.Name, d.Market, d.Type, q?.Currency ?? d.Currency,
-                q?.Price, q?.Change, q?.ChangePercent, q?.Time);
-        }));
+            var bars = await LastBarsAsync(d, ct);
+            items.Add(bars is { Count: > 0 }
+                ? new MarketItem(d.Symbol, d.Name, d.Market, d.Type, d.Currency, bars[0].Close,
+                    bars.Count > 1 ? bars[0].Close - bars[1].Close : null,
+                    bars.Count > 1 && bars[1].Close > 0 ? (bars[0].Close - bars[1].Close) / bars[1].Close * 100 : null, null)
+                : new MarketItem(d.Symbol, d.Name, d.Market, d.Type, d.Currency, null, null, null, null));
+        }
+        return items;
+    }
+
+    private async Task<int?> InstrumentIdAsync(Def d, CancellationToken ct)
+    {
+        var candidates = await db.Instruments.Where(i => i.Symbol == d.Symbol || i.ProviderSymbol == d.ProviderSymbol).ToListAsync(ct);
+        return candidates.FirstOrDefault(i => (i.ProviderSymbol ?? InstrumentService.DefaultProviderSymbol(i.Market, i.Symbol)) == d.ProviderSymbol)?.Id;
+    }
+
+    private async Task<List<PriceBar>?> LastBarsAsync(Def d, CancellationToken ct)
+    {
+        if (await InstrumentIdAsync(d, ct) is not { } id) return null;
+        return await db.PriceBars.Where(p => p.InstrumentId == id).OrderByDescending(p => p.Date).Take(2).ToListAsync(ct);
     }
 
     // Only the known default symbols are served, so this can't be used as an open proxy.
@@ -64,22 +78,21 @@ public class MarketService(IQuoteProvider quotes, IAppDbContext db)
         var d = Defaults.FirstOrDefault(x => x.Symbol.Equals(symbol, StringComparison.OrdinalIgnoreCase));
         if (d is null) return Result<HistoryDto>.NotFound();
 
-        var instrument = await db.Instruments.FirstOrDefaultAsync(i => i.ProviderSymbol == d.ProviderSymbol || i.Symbol == d.Symbol, ct);
-        if (instrument is not null)
+        var points = await quotes.GetHistoryAsync(d.ProviderSymbol, range, ct);
+        if (points is null && await InstrumentIdAsync(d, ct) is { } id)
         {
             var today = DateOnly.FromDateTime(DateTime.UtcNow);
             var since = range switch
             {
                 "1m" => today.AddMonths(-1), "6m" => today.AddMonths(-6), "1y" => today.AddYears(-1),
-                "5y" => today.AddYears(-5), _ => DateOnly.MinValue
+                "5y" => today.AddYears(-5), _ => DateOnly.MinValue,
             };
-            var persisted = await db.PriceBars.Where(p => p.InstrumentId == instrument.Id && p.Date >= since)
-                .OrderBy(p => p.Date).Select(p => new PricePoint(p.Date, p.AdjClose ?? p.Close)).ToListAsync(ct);
-            if (persisted.Count > 0) return Result<HistoryDto>.Ok(new HistoryDto(d.Symbol, d.Name, d.Currency, range, persisted));
+            var persisted = await db.PriceBars.Where(p => p.InstrumentId == id && p.Date >= since).OrderBy(p => p.Date)
+                .Select(p => new PricePoint(p.Date, p.AdjClose ?? p.Close)).ToListAsync(ct);
+            if (persisted.Count > 0) points = persisted;
         }
-
-        var points = await quotes.GetHistoryAsync(d.ProviderSymbol, range, ct);
         if (points is null) return Result<HistoryDto>.Unavailable("Price history is currently unavailable.");
         return Result<HistoryDto>.Ok(new HistoryDto(d.Symbol, d.Name, d.Currency, range, points));
     }
 }
+

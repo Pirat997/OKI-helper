@@ -5,31 +5,56 @@ using Oki.Application.Quotes;
 
 namespace Oki.Infrastructure.Quotes;
 
+// Fallback provider: Stooq daily CSV (Date,Open,High,Low,Close,Volume), end-of-day only.
 public class StooqQuoteProvider(HttpClient http, IMemoryCache cache, ILogger<StooqQuoteProvider> log) : IQuoteProvider
 {
-    private static string StooqSymbol(string providerSymbol)
+    // Yahoo-style provider symbol -> (Stooq symbol, currency). Unknown exchanges are not guessed.
+    internal static (string Symbol, string Currency)? Map(string providerSymbol)
     {
-        if (providerSymbol.EndsWith(".WA", StringComparison.OrdinalIgnoreCase)) return providerSymbol[..^3].ToLowerInvariant() + ".pl";
-        if (providerSymbol.EndsWith(".DE", StringComparison.OrdinalIgnoreCase) || providerSymbol.EndsWith(".AS", StringComparison.OrdinalIgnoreCase))
-            return providerSymbol[..providerSymbol.LastIndexOf('.')].ToLowerInvariant();
-        return providerSymbol.Contains('.') ? providerSymbol.ToLowerInvariant() : providerSymbol.ToLowerInvariant() + ".us";
+        var s = providerSymbol.ToLowerInvariant();
+        var dot = s.LastIndexOf('.');
+        if (dot < 0) return (s + ".us", "USD");
+        return s[(dot + 1)..] switch
+        {
+            "wa" => (s[..dot] + ".pl", "PLN"),
+            "de" => (s, "EUR"),
+            "as" => (s[..dot] + ".nl", "EUR"),
+            _ => null,
+        };
+    }
+
+    private static decimal? ParseClose(string line, out DateOnly date)
+    {
+        date = default;
+        var f = line.Split(',');
+        if (f.Length < 5 || !DateOnly.TryParseExact(f[0].Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date)) return null;
+        return decimal.TryParse(f[4], NumberStyles.Float, CultureInfo.InvariantCulture, out var close) ? close : null;
+    }
+
+    private async Task<List<(DateOnly Date, decimal Close)>?> DownloadAsync(string stooqSymbol, DateTime from, DateTime to, CancellationToken ct)
+    {
+        var url = $"https://stooq.com/q/d/l/?s={Uri.EscapeDataString(stooqSymbol)}&d1={from:yyyyMMdd}&d2={to:yyyyMMdd}&i=d";
+        using var res = await http.GetAsync(url, ct);
+        if (!res.IsSuccessStatusCode) return null;
+        var rows = new List<(DateOnly, decimal)>();
+        foreach (var line in (await res.Content.ReadAsStringAsync(ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries).Skip(1))
+            if (ParseClose(line.Trim(), out var date) is { } close) rows.Add((date, close));
+        return rows.Count > 0 ? rows : null;
     }
 
     public async Task<Quote?> GetQuoteAsync(string providerSymbol, CancellationToken ct = default)
     {
+        if (Map(providerSymbol) is not var (symbol, currency)) return null;
         var key = $"stooq:q:{providerSymbol}";
         if (cache.TryGetValue(key, out Quote? cached)) return cached;
         try
         {
-            var symbol = StooqSymbol(providerSymbol);
-            using var res = await http.GetAsync($"https://stooq.com/q/d/l/?s={Uri.EscapeDataString(symbol)}&i=d", ct);
-            if (!res.IsSuccessStatusCode) return null;
-            var lines = (await res.Content.ReadAsStringAsync(ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
-            if (lines.Length < 2) return null;
-            var fields = lines[^1].Split(',');
-            if (fields.Length < 5 || !decimal.TryParse(fields[4], NumberStyles.Float, CultureInfo.InvariantCulture, out var close))
-                return null;
-            var quote = new Quote(providerSymbol, providerSymbol, providerSymbol.EndsWith(".WA") ? "PLN" : "USD", close, null, null);
+            var to = DateTime.UtcNow.Date;
+            var rows = await DownloadAsync(symbol, to.AddDays(-10), to, ct);
+            if (rows is null) return null;
+            var last = rows[^1];
+            var quote = new Quote(providerSymbol, providerSymbol, currency, last.Close, rows.Count > 1 ? rows[^2].Close : null,
+                new DateTimeOffset(last.Date.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero));
             cache.Set(key, quote, TimeSpan.FromMinutes(1));
             return quote;
         }
@@ -42,30 +67,20 @@ public class StooqQuoteProvider(HttpClient http, IMemoryCache cache, ILogger<Sto
 
     public async Task<IReadOnlyList<PricePoint>?> GetHistoryAsync(string providerSymbol, string range, CancellationToken ct = default)
     {
+        if (!HistoryRanges.IsValid(range) || Map(providerSymbol) is not var (symbol, _)) return null;
         var key = $"stooq:h:{providerSymbol}:{range}";
-        if (cache.TryGetValue(key, out IReadOnlyList<PricePoint>? cached)) return cached;
+        if (cache.TryGetValue(key, out IReadOnlyList<PricePoint>? cached) && cached is not null) return cached;
         var to = DateTime.UtcNow.Date;
         var from = range switch
         {
-            "1m" => to.AddMonths(-1), "6m" => to.AddMonths(-6), "1y" => to.AddYears(-1),
-            "5y" => to.AddYears(-5), _ => new DateTime(2000, 1, 1)
+            "1m" => to.AddMonths(-1), "6m" => to.AddMonths(-6), "1y" => to.AddYears(-1), "5y" => to.AddYears(-5),
+            _ => new DateTime(2000, 1, 1),
         };
         try
         {
-            var symbol = StooqSymbol(providerSymbol);
-            var url = $"https://stooq.com/q/d/l/?s={Uri.EscapeDataString(symbol)}&d1={from:yyyyMMdd}&d2={to:yyyyMMdd}&i=d";
-            using var res = await http.GetAsync(url, ct);
-            if (!res.IsSuccessStatusCode) return null;
-            var lines = (await res.Content.ReadAsStringAsync(ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
-            var points = new List<PricePoint>();
-            for (var i = 1; i < lines.Length; i++)
-            {
-                var fields = lines[i].Split(',');
-                if (fields.Length < 5 || !DateOnly.TryParseExact(fields[0], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)) continue;
-                if (decimal.TryParse(fields[4], NumberStyles.Float, CultureInfo.InvariantCulture, out var close))
-                    points.Add(new PricePoint(date, Math.Round(close, 4)));
-            }
-            if (points.Count == 0) return null;
+            var rows = await DownloadAsync(symbol, from, to, ct);
+            if (rows is null) return null;
+            var points = rows.Select(r => new PricePoint(r.Date, Math.Round(r.Close, 4))).ToList();
             cache.Set(key, (IReadOnlyList<PricePoint>)points, TimeSpan.FromMinutes(10));
             return points;
         }

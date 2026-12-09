@@ -1,24 +1,26 @@
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using Oki.Application;
 
 namespace Oki.Api;
 
-public class MarketDataRefreshWorker(IServiceScopeFactory scopeFactory, ILogger<MarketDataRefreshWorker> log) : BackgroundService
+// Daily refresh of price bars, NBP rates and account snapshots. Disable with MarketData:RefreshEnabled=false (tests do).
+public class MarketDataRefreshWorker(IServiceScopeFactory scopeFactory, IConfiguration config, ILogger<MarketDataRefreshWorker> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (!config.GetValue("MarketData:RefreshEnabled", true)) return;
+
+        // Let the app finish starting (migrations, first requests) before hitting external providers.
+        await Task.Delay(TimeSpan.FromSeconds(config.GetValue("MarketData:InitialDelaySeconds", 30)), stoppingToken);
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
                 using var scope = scopeFactory.CreateScope();
-                var service = scope.ServiceProvider.GetRequiredService<MarketDataService>();
-                var result = await service.RefreshAsync(stoppingToken);
-                log.LogInformation("Market refresh: {PriceBars} price bars, {FxRates} FX rates, {Snapshots} snapshots", result.PriceBars, result.FxRates, result.Snapshots);
+                var result = await scope.ServiceProvider.GetRequiredService<MarketDataService>().RefreshAllAsync(stoppingToken);
+                log.LogInformation("Market refresh: {PriceBars} price bars, {FxRates} FX rates, {Snapshots} new snapshots",
+                    result.PriceBars, result.FxRates, result.Snapshots);
             }
-            catch (Exception e)
+            catch (Exception e) when (e is not OperationCanceledException)
             {
                 log.LogWarning(e, "Scheduled market refresh failed");
             }

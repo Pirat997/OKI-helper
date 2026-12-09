@@ -148,14 +148,16 @@ Rules carried over from AGENTS.md: migrations mandatory, positions derived (neve
 
 - Persisted market data is stored in `PriceBar` (unique by instrument/date), `FxRate` (unique by currency/date), and
   `PortfolioSnapshot` (unique by account/date). An EF migration is mandatory for these tables.
-- Quote lookup uses Yahoo as primary and Stooq as fallback behind `IQuoteProvider`; provider outages return `null` and
-  cached/persisted data may be reused by market/snapshot endpoints.
-- NBP Table A is used through `IFxProvider` for PLN conversion. Valuation converts instrument/transaction values to PLN;
-  if an FX rate is unavailable, a safe fallback of `1` is used rather than inventing a rate.
-- `MarketDataRefreshWorker` runs a periodic 24-hour refresh: history bars, NBP rates, and account snapshots.
-- `POST /api/market/refresh` allows a manual authenticated refresh. `GET /api/accounts/{id}/snapshots?days=` returns the
-  owned account's persisted value/cost/cash history for charting.
-- True time-weighted return (TWR) remains deferred until a sufficiently complete snapshot/backfill history exists.
+- Quotes: Yahoo primary, Stooq fallback (only `.WA`/`.DE`/`.AS` and bare US tickers are mapped) behind `IQuoteProvider`.
+  Market endpoints are live-first; when providers fail they fall back to persisted `PriceBar` rows (history trimmed to the range).
+- NBP Table A via `IFxProvider` (latest table within the last 10 days, so weekends/holidays work). Valuations are
+  **PLN-based**: market value and cost basis use the latest known rate, external cash flows (XIRR) use the transaction's
+  `FxRate`; realized P/L stays in the instrument currency's face value. A position with no known rate gets no market value
+  (it is never silently valued at 1). Buy/sell commission is included in cash.
+- `MarketDataRefreshWorker` refreshes every 24 h (30 s start delay; `MarketData:RefreshEnabled=false` disables it): 1y of
+  bars for new instruments, 1m otherwise, today's NBP rates, and one snapshot per account/day (cash + market value, or cost basis if unpriced).
+- `POST /api/market/refresh` refreshes only the caller's instruments/accounts. `GET /api/accounts/{id}/snapshots?days=` returns the
+  owned account's persisted history for charting.- True time-weighted return (TWR) remains deferred until a sufficiently complete snapshot/backfill history exists.
 
 ## Phase 4 — XTB import (PRD Phase 3)
 

@@ -58,6 +58,40 @@ public class ValuationApiTests(ApiFactory f) : IClassFixture<ApiFactory>
     }
 
     [Fact]
+    public async Task Valuation_converts_foreign_positions_to_pln_and_includes_commission()
+    {
+        var u = await f.LoginAsync("usdval@test.pl");
+        var acc = await (await u.PostAsJsonAsync("/api/accounts", new { type = "Brokerage", name = "USD" })).Content.ReadFromJsonAsync<Acc>();
+        var inst = await (await u.PostAsJsonAsync("/api/instruments", new { symbol = "USDV", name = "Usd Co", market = "US", type = "Stock", currency = "USD" })).Content.ReadFromJsonAsync<Inst>();
+        var txUrl = $"/api/accounts/{acc!.Id}/transactions";
+        await u.PostAsJsonAsync(txUrl, new { type = "Deposit", date = "2026-01-01", amount = 2000 });
+        await u.PostAsJsonAsync(txUrl, new { type = "Buy", date = "2026-01-02", instrumentId = inst!.Id, quantity = 10, price = 100, commission = 5, currency = "PLN", fxRate = 1m });
+
+        var json = await u.GetFromJsonAsync<JsonElement>($"/api/accounts/{acc.Id}/valuation");
+        // Quote 110 USD * 10 shares * FakeFx USD=4 -> 4400 PLN; cash 2000 - 1000 - 5 commission.
+        Assert.Equal(4400m, json.GetProperty("marketValue").GetDecimal());
+        Assert.Equal(995m, json.GetProperty("cash").GetDecimal());
+        Assert.Equal("PLN", json.GetProperty("currency").GetString());
+    }
+
+    [Fact]
+    public async Task Manual_refresh_only_touches_the_current_users_data()
+    {
+        var u1 = await f.LoginAsync("scope1@test.pl");
+        var u2 = await f.LoginAsync("scope2@test.pl");
+        var a1 = await (await u1.PostAsJsonAsync("/api/accounts", new { type = "Brokerage", name = "One" })).Content.ReadFromJsonAsync<Acc>();
+        var a2 = await (await u2.PostAsJsonAsync("/api/accounts", new { type = "Brokerage", name = "Two" })).Content.ReadFromJsonAsync<Acc>();
+
+        Assert.Equal(HttpStatusCode.OK, (await u1.PostAsync("/api/market/refresh", null)).StatusCode);
+
+        using var scope = f.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<Oki.Infrastructure.Persistence.AppDbContext>();
+        Assert.True(await db.PortfolioSnapshots.AnyAsync(s => s.AccountId == a1!.Id));
+        Assert.False(await db.PortfolioSnapshots.AnyAsync(s => s.AccountId == a2!.Id));
+        Assert.Equal(HttpStatusCode.NotFound, (await u1.GetAsync($"/api/accounts/{a2!.Id}/snapshots")).StatusCode);
+    }
+
+    [Fact]
     public async Task Dashboard_aggregates_across_accounts_and_is_isolated_per_user()
     {
         var u1 = await f.LoginAsync("dash1@test.pl");

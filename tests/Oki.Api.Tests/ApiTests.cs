@@ -32,6 +32,7 @@ public class ApiFactory : WebApplicationFactory<Program>
     {
         builder.UseSetting("ConnectionStrings:Default", $"Data Source={_db}");
         builder.UseSetting("RateLimiting:AuthPermitPerMinute", "1000");
+        builder.UseSetting("MarketData:RefreshEnabled", "false");
         builder.ConfigureServices(s =>
         {
             s.RemoveAll<Oki.Application.Quotes.IQuoteProvider>();

@@ -98,7 +98,7 @@ Services get the current user through `ICurrentUser`, never from `HttpContext`.
 | GET `/api/accounts/{id}/summary` | yes | cash, deposits, withdrawals, dividends, fees, interest, tax, transfers, realized P/L, positions |
 | GET `/api/accounts/{id}/valuation` | yes | per-account market value, unrealized P/L, allocation, XIRR, positions with live quotes |
 | GET `/api/dashboard` | yes | totals + per-account valuation, allocation (asset class/currency/region), XIRR, top movers |
-| POST `/api/market/refresh` | yes | refresh Yahoo/Stooq history, NBP FX rates, and daily portfolio snapshots |
+| POST `/api/market/refresh` | yes | refresh the caller's price bars, NBP FX rates and daily snapshots (the worker does all users) |
 | GET `/api/accounts/{id}/snapshots?days=` | yes | owned-account persisted value/cost/cash history (1–3650 days) |
 | GET/PUT `/api/profile` | yes | base currency, locale, tax scale, gross salary (encrypted at rest) |
 | GET `/api/admin/audit-log?take=` | Admin | latest audit entries |
@@ -139,3 +139,4 @@ See [docs/PLAN.md](docs/PLAN.md) for the authoritative phased plan; the list bel
 - JWT stored in `localStorage` (simple; revisit if exposed publicly).
 - Single SQLite file; fine for personal use.
 - Migration snapshot entity names were renamed in Phase 0 (`Oki.Domain.*`, `Oki.Infrastructure.Persistence.AppUser`); migration IDs are unchanged. Tailwind preflight is not enabled yet, so legacy CSS and utilities coexist.
+- Valuations are PLN-based using the latest NBP rate (cost basis too); realized P/L is in the instrument currency; positions without a known rate are left unvalued. Market reads are live-first with persisted-bar fallback. TWR is still deferred.
