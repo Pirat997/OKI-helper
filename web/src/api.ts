@@ -20,6 +20,9 @@ export interface Auth { token: string; email: string; displayName?: string | nul
 export type TaxScale = 'Progressive' | 'Linear'
 export interface Profile { baseCurrency: string; locale: string; taxScale: TaxScale; grossSalary: number | null }
 
+export interface Snapshot { date: string; value: number; cost: number; cash: number; currency: string }
+export interface RefreshResult { priceBars: number; fxRates: number; snapshots: number }
+
 export interface PositionValuation {
   instrumentId: number; symbol: string; name: string; currency: string; assetClass: InstrumentType; region: Market
   quantity: number; averageCost: number; costBasis: number; price: number | null; marketValue: number | null
@@ -110,6 +113,8 @@ export const api = {
   summary: (accountId: number) => request<Summary>('GET', `/api/accounts/${accountId}/summary`),
   accountValuation: (accountId: number) => request<AccountValuation>('GET', `/api/accounts/${accountId}/valuation`),
   dashboard: () => request<Dashboard>('GET', '/api/dashboard'),
+  snapshots: (accountId: number, days = 365) => request<Snapshot[]>('GET', `/api/accounts/${accountId}/snapshots?days=${days}`),
+  refreshMarketData: () => request<RefreshResult>('POST', '/api/market/refresh'),
   instruments: (q = '') => request<Instrument[]>('GET', `/api/instruments?q=${encodeURIComponent(q)}`),
   createInstrument: (i: InstrumentInput) => request<Instrument>('POST', '/api/instruments', i),
   deleteInstrument: (id: number) => request<void>('DELETE', `/api/instruments/${id}`),

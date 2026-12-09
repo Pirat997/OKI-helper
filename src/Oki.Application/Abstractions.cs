@@ -10,6 +10,9 @@ public interface IAppDbContext
     DbSet<Transaction> Transactions { get; }
     DbSet<UserProfile> Profiles { get; }
     DbSet<AuditLog> AuditLogs { get; }
+    DbSet<PriceBar> PriceBars { get; }
+    DbSet<FxRate> FxRates { get; }
+    DbSet<PortfolioSnapshot> PortfolioSnapshots { get; }
     Task<int> SaveChangesAsync(CancellationToken ct = default);
 }
 

@@ -98,6 +98,8 @@ Services get the current user through `ICurrentUser`, never from `HttpContext`.
 | GET `/api/accounts/{id}/summary` | yes | cash, deposits, withdrawals, dividends, fees, interest, tax, transfers, realized P/L, positions |
 | GET `/api/accounts/{id}/valuation` | yes | per-account market value, unrealized P/L, allocation, XIRR, positions with live quotes |
 | GET `/api/dashboard` | yes | totals + per-account valuation, allocation (asset class/currency/region), XIRR, top movers |
+| POST `/api/market/refresh` | yes | refresh Yahoo/Stooq history, NBP FX rates, and daily portfolio snapshots |
+| GET `/api/accounts/{id}/snapshots?days=` | yes | owned-account persisted value/cost/cash history (1–3650 days) |
 | GET/PUT `/api/profile` | yes | base currency, locale, tax scale, gross salary (encrypted at rest) |
 | GET `/api/admin/audit-log?take=` | Admin | latest audit entries |
 
@@ -115,10 +117,11 @@ Done:
 - [x] Phase 1: roles (first user Admin), AES-256-GCM encryptor + `[Encrypted]`, audit log, auth rate limiting + password policy + lockout, user profile/settings, instrument edit restrictions
 - [x] Phase 0: Domain/Application/Infrastructure split, Serilog, ProblemDetails, IClock/ICurrentUser, Tailwind v4 sidebar layout, Vitest
 - [x] Phase 2: Brokerage/Cash account types, account currency, transaction currency+FxRate (stored, not yet applied), new tx types (Interest/Tax/TransferIn/TransferOut/Split), editable transactions (PUT) with oversell re-validation, paginated/filterable transaction list, `Instrument.ProviderSymbol`, `ValuationService` (market value, unrealized P/L, allocation, XIRR) + `/api/dashboard`, web Dashboard page
+- [x] Phase 3: persisted `PriceBar`/`FxRate`/`PortfolioSnapshot` entities and migration, Yahoo+Stooq quote fallback, NBP FX provider, 24-hour refresh worker, manual `/api/market/refresh`, account snapshot history API/chart, PLN FX conversion in valuation
 
 ## 8. Roadmap (suggested order)
 See [docs/PLAN.md](docs/PLAN.md) for the authoritative phased plan; the list below is the original short roadmap.
-1. **FX:** NBP API rates (`api.nbp.pl`), apply per-transaction `FxRate`/currency to cash/P&L/valuation math for PLN base valuation of USD/EUR instruments (fields already exist, not yet applied).
+1. **Persisted snapshot/TWR quality:** backfill better historical data, add complete snapshot charts, and implement true time-weighted return (TWR); improve FX fallback/transaction-date FX history.
 2. **Yearly limits:** IKE/IKZE annual deposit limits as editable config per year (limits change yearly; do not hardcode), progress bars, warnings on deposit. OKI rules as config (final legal details unverified; check closer to 2027).
 3. **Polish treasury bonds:** series (EDO, COI, ROR, DOR, TOS...), purchase date, first-year rate, margin/inflation indexation, early-redemption fee, current value, maturity/coupon calendar.
 4. **GEM guide for OKI:** monthly 12-month momentum of US equities vs ex-US equities vs bonds/T-bills (configurable tickers, UCITS equivalents available in Poland), current signal, rebalance suggestion vs holdings, signal history, disclaimer.
@@ -128,7 +131,7 @@ See [docs/PLAN.md](docs/PLAN.md) for the authoritative phased plan; the list bel
 
 ## 9. Known limitations / decisions
 - Yahoo endpoint is unofficial and may rate-limit or change; quotes are delayed and cached 1 min.
-- No FX applied yet: `Currency`/`FxRate` fields exist on accounts/transactions but all cash/P&L/valuation math is face value across currencies (mixed-currency totals become `null` rather than silently summed).
+- FX rates come from NBP Table A and are persisted; missing historical/rate data falls back to `1`/current transaction `FxRate` rather than silently manufacturing an exact historical conversion. True TWR still needs complete snapshot/backfill history.
 - XIRR is money-weighted (external flows to today's value), not a true time-weighted return; TWR needs persisted daily snapshots (planned).
 - Instrument catalog is shared; edits restricted to creator/Admin.
 - Role claims live in the JWT until it expires (24 h); a demoted admin keeps access until then. No refresh tokens.

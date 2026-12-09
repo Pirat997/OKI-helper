@@ -21,8 +21,26 @@ public record DashboardDto(decimal TotalCash, decimal TotalCostBasis, decimal? T
 // Valuation is "best effort": amounts are taken at face value across currencies (no FX conversion yet, see AGENTS.md
 // known limitations), and XIRR is a money-weighted return from external deposits/withdrawals/transfers to the current
 // value; true time-weighted return needs persisted daily snapshots and is deferred to Phase 3.
-public class ValuationService(IAppDbContext db, ICurrentUser user, IQuoteProvider quotes, IClock clock)
+public class ValuationService(IAppDbContext db, ICurrentUser user, IQuoteProvider quotes, IFxProvider fxProvider, IClock clock)
 {
+    private async Task<decimal> GetFxAsync(string currency, CancellationToken ct)
+    {
+        currency = string.IsNullOrWhiteSpace(currency) ? "PLN" : currency.Trim().ToUpperInvariant();
+        if (currency == "PLN") return 1m;
+        var rate = await db.FxRates.Where(r => r.Currency == currency && r.Date <= clock.Today)
+            .OrderByDescending(r => r.Date).Select(r => r.Mid).FirstOrDefaultAsync(ct);
+        if (rate > 0) return rate;
+        var rates = await fxProvider.GetRatesAsync(clock.Today, ct);
+        var quote = rates.FirstOrDefault(r => r.Currency.Equals(currency, StringComparison.OrdinalIgnoreCase));
+        if (quote is null) return 1m;
+        if (!await db.FxRates.AnyAsync(r => r.Currency == currency && r.Date == clock.Today, ct))
+        {
+            db.FxRates.Add(new FxRate { Currency = currency, Date = clock.Today, Mid = quote.Mid });
+            await db.SaveChangesAsync(ct);
+        }
+        return quote.Mid;
+    }
+
     private static bool IsExternalFlow(TransactionType t) =>
         t is TransactionType.Deposit or TransactionType.Withdrawal or TransactionType.TransferIn or TransactionType.TransferOut;
 
@@ -43,13 +61,37 @@ public class ValuationService(IAppDbContext db, ICurrentUser user, IQuoteProvide
                 q = await quotes.GetQuoteAsync(providerSymbol, ct);
                 quoteBySymbol[providerSymbol] = q;
             }
-            var marketValue = q is not null ? p.Quantity * q.Price : (decimal?)null;
-            var unrealized = marketValue is not null ? marketValue - p.CostBasis : null;
-            var unrealizedPct = unrealized is not null && p.CostBasis != 0 ? unrealized / p.CostBasis * 100 : null;
+            var fx = await GetFxAsync(i.Currency, ct);
+            var costBasisPln = p.CostBasis * await GetFxAsync(i.Currency, ct);
+            var averageCostPln = p.AverageCost * await GetFxAsync(i.Currency, ct);
+            var marketValue = q is not null ? p.Quantity * q.Price * fx : (decimal?)null;
+            var unrealized = marketValue is not null ? marketValue - costBasisPln : null;
+            var unrealizedPct = unrealized is not null && costBasisPln != 0 ? unrealized / costBasisPln * 100 : null;
             result.Add(new PositionValuation(p.InstrumentId, i.Symbol, i.Name, i.Currency, i.Type, i.Market,
-                p.Quantity, p.AverageCost, p.CostBasis, q?.Price, marketValue, unrealized, unrealizedPct, q?.ChangePercent));
+                p.Quantity, averageCostPln, costBasisPln, q?.Price, marketValue, unrealized, unrealizedPct, q?.ChangePercent));
         }
         return result;
+    }
+
+    private async Task<decimal> ConvertCashAsync(IReadOnlyList<Transaction> transactions, decimal fallbackCash, CancellationToken ct)
+    {
+        if (transactions.Count == 0) return fallbackCash;
+        decimal total = 0;
+        foreach (var t in transactions)
+        {
+            var currency = string.IsNullOrWhiteSpace(t.Currency) ? "PLN" : t.Currency;
+            var fx = t.FxRate != 1m ? t.FxRate : await GetFxAsync(currency, ct);
+            var signed = t.Type switch
+            {
+                TransactionType.Deposit or TransactionType.TransferIn or TransactionType.Dividend or TransactionType.Interest => t.Amount,
+                TransactionType.Withdrawal or TransactionType.TransferOut or TransactionType.Fee or TransactionType.Tax => -t.Amount,
+                TransactionType.Buy => -t.Amount,
+                TransactionType.Sell => t.Amount,
+                _ => 0
+            };
+            total += signed * fx;
+        }
+        return total;
     }
 
     private static double? Xirr(IReadOnlyList<Transaction> transactions, decimal terminalValue, DateOnly asOf)
@@ -67,12 +109,14 @@ public class ValuationService(IAppDbContext db, ICurrentUser user, IQuoteProvide
         var txs = await db.Transactions.Where(x => x.AccountId == accountId).ToListAsync(ct);
         var s = PortfolioCalculator.Calculate(txs);
         var positions = await ValuePositionsAsync(s, ct);
-        var marketValue = positions.All(p => p.MarketValue is not null) ? positions.Sum(p => p.MarketValue!.Value) : (decimal?)null;
-        var unrealized = marketValue is not null ? marketValue - s.Positions.Sum(p => p.CostBasis) : null;
-        var terminal = s.Cash + (marketValue ?? s.Positions.Sum(p => p.CostBasis));
+        var marketValue = positions.Count == 0 ? 0m : positions.All(p => p.MarketValue is not null) ? positions.Sum(p => p.MarketValue!.Value) : (decimal?)null;
+        var costBasis = positions.Sum(p => p.CostBasis);
+        var unrealized = marketValue is not null ? marketValue - costBasis : null;
+        var cash = await ConvertCashAsync(txs, s.Cash, ct);
+        var terminal = cash + (marketValue ?? costBasis);
         var xirr = Xirr(txs, terminal, clock.Today);
-        return Result<AccountValuation>.Ok(new AccountValuation(a.Id, a.Type, a.Name, a.Currency, s.Cash,
-            s.Positions.Sum(p => p.CostBasis), marketValue, unrealized, s.RealizedPnl, xirr, positions));
+        return Result<AccountValuation>.Ok(new AccountValuation(a.Id, a.Type, a.Name, a.Currency, cash,
+            costBasis, marketValue, unrealized, s.RealizedPnl, xirr, positions));
     }
 
     public async Task<DashboardDto> DashboardAsync(CancellationToken ct)
@@ -90,11 +134,13 @@ public class ValuationService(IAppDbContext db, ICurrentUser user, IQuoteProvide
             var positions = await ValuePositionsAsync(s, ct);
             allPositions.AddRange(positions);
             var marketValue = positions.Count == 0 ? 0m : positions.All(p => p.MarketValue is not null) ? positions.Sum(p => p.MarketValue!.Value) : (decimal?)null;
-            var unrealized = marketValue is not null ? marketValue - s.Positions.Sum(p => p.CostBasis) : null;
-            var terminal = s.Cash + (marketValue ?? s.Positions.Sum(p => p.CostBasis));
+            var costBasis = positions.Sum(p => p.CostBasis);
+            var unrealized = marketValue is not null ? marketValue - costBasis : null;
+            var cash = await ConvertCashAsync(txs, s.Cash, ct);
+            var terminal = cash + (marketValue ?? costBasis);
             var xirr = Xirr(txs, terminal, clock.Today);
             allFlows.AddRange(txs.Where(t => IsExternalFlow(t.Type)).Select(t => new CashFlow(t.Date, FlowSign(t.Type) * t.Amount)));
-            valuations.Add(new AccountValuation(a.Id, a.Type, a.Name, a.Currency, s.Cash, s.Positions.Sum(p => p.CostBasis),
+            valuations.Add(new AccountValuation(a.Id, a.Type, a.Name, a.Currency, cash, costBasis,
                 marketValue, unrealized, s.RealizedPnl, xirr, positions));
         }
 

@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Oki.Application.Quotes;
 
 namespace Oki.Application;
@@ -5,7 +6,7 @@ namespace Oki.Application;
 public record MarketItem(string Symbol, string Name, string Market, string Type, string Currency, decimal? Price, decimal? Change, decimal? ChangePercent, DateTimeOffset? Time);
 public record HistoryDto(string Symbol, string Name, string Currency, string Range, IReadOnlyList<PricePoint> Points);
 
-public class MarketService(IQuoteProvider quotes)
+public class MarketService(IQuoteProvider quotes, IAppDbContext db)
 {
     private record Def(string Symbol, string Name, string Market, string Type, string ProviderSymbol, string Currency);
 
@@ -36,6 +37,21 @@ public class MarketService(IQuoteProvider quotes)
     {
         return await Task.WhenAll(Defaults.Select(async d =>
         {
+            var instrument = await db.Instruments.FirstOrDefaultAsync(i => i.ProviderSymbol == d.ProviderSymbol || i.Symbol == d.Symbol, ct);
+            if (instrument is not null)
+            {
+                var bar = await db.PriceBars.Where(p => p.InstrumentId == instrument.Id)
+                    .OrderByDescending(p => p.Date).FirstOrDefaultAsync(ct);
+                if (bar is not null)
+                {
+                    var previous = await db.PriceBars.Where(p => p.InstrumentId == instrument.Id && p.Date < bar.Date)
+                        .OrderByDescending(p => p.Date).Select(p => (decimal?)(p.AdjClose ?? p.Close)).FirstOrDefaultAsync(ct);
+                    var change = previous is > 0 ? bar.Close - previous : null;
+                    var changePct = previous is > 0 ? (bar.Close - previous) / previous * 100 : null;
+                    return new MarketItem(d.Symbol, d.Name, d.Market, d.Type, bar.Currency,
+                        bar.Close, change, changePct, null);
+                }
+            }
             var q = await quotes.GetQuoteAsync(d.ProviderSymbol, ct);
             return new MarketItem(d.Symbol, d.Name, d.Market, d.Type, q?.Currency ?? d.Currency,
                 q?.Price, q?.Change, q?.ChangePercent, q?.Time);
@@ -47,6 +63,21 @@ public class MarketService(IQuoteProvider quotes)
     {
         var d = Defaults.FirstOrDefault(x => x.Symbol.Equals(symbol, StringComparison.OrdinalIgnoreCase));
         if (d is null) return Result<HistoryDto>.NotFound();
+
+        var instrument = await db.Instruments.FirstOrDefaultAsync(i => i.ProviderSymbol == d.ProviderSymbol || i.Symbol == d.Symbol, ct);
+        if (instrument is not null)
+        {
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            var since = range switch
+            {
+                "1m" => today.AddMonths(-1), "6m" => today.AddMonths(-6), "1y" => today.AddYears(-1),
+                "5y" => today.AddYears(-5), _ => DateOnly.MinValue
+            };
+            var persisted = await db.PriceBars.Where(p => p.InstrumentId == instrument.Id && p.Date >= since)
+                .OrderBy(p => p.Date).Select(p => new PricePoint(p.Date, p.AdjClose ?? p.Close)).ToListAsync(ct);
+            if (persisted.Count > 0) return Result<HistoryDto>.Ok(new HistoryDto(d.Symbol, d.Name, d.Currency, range, persisted));
+        }
+
         var points = await quotes.GetHistoryAsync(d.ProviderSymbol, range, ct);
         if (points is null) return Result<HistoryDto>.Unavailable("Price history is currently unavailable.");
         return Result<HistoryDto>.Ok(new HistoryDto(d.Symbol, d.Name, d.Currency, range, points));

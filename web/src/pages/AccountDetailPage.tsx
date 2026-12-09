@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
+import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api, type TransactionType } from '../api'
 
 const TYPES: TransactionType[] = ['Deposit', 'Withdrawal', 'Buy', 'Sell', 'Dividend', 'Fee', 'Interest', 'Tax', 'TransferIn', 'TransferOut', 'Split']
@@ -22,6 +23,11 @@ export default function AccountDetailPage() {
   const { data: account } = useQuery({ queryKey: ['accounts'], queryFn: api.accounts, select: (l) => l.find((a) => a.id === id) })
   const { data: summary } = useQuery({ queryKey: ['summary', id], queryFn: () => api.summary(id) })
   const { data: valuation } = useQuery({ queryKey: ['valuation', id], queryFn: () => api.accountValuation(id) })
+  const { data: snapshots = [] } = useQuery({ queryKey: ['snapshots', id], queryFn: () => api.snapshots(id, 365) })
+  const refreshMarket = useMutation({ mutationFn: () => api.refreshMarketData(), onSuccess: () => {
+    qc.invalidateQueries({ queryKey: ['snapshots', id] })
+    qc.invalidateQueries({ queryKey: ['valuation', id] })
+  } })
   const { data: instruments = [] } = useQuery({ queryKey: ['instruments', ''], queryFn: () => api.instruments('') })
 
   const [page, setPage] = useState(1)
@@ -97,6 +103,28 @@ export default function AccountDetailPage() {
           {valuation?.xirr != null && (
             <div><span className="muted">XIRR</span><strong className={valuation.xirr >= 0 ? 'up' : 'down'}>{(valuation.xirr * 100).toFixed(1)}%</strong></div>
           )}
+        </div>
+      )}
+
+      <div className="ranges">
+        <button className="secondary" type="button" onClick={() => refreshMarket.mutate()} disabled={refreshMarket.isPending}>
+          {refreshMarket.isPending ? 'Refreshing…' : 'Refresh prices & snapshot'}
+        </button>
+        {refreshMarket.data && <span className="muted">{refreshMarket.data.priceBars} bars · {refreshMarket.data.fxRates} FX rates · {refreshMarket.data.snapshots} snapshots</span>}
+      </div>
+      {snapshots.length > 0 && (
+        <div className="card">
+          <h3>Portfolio value history</h3>
+          <ResponsiveContainer width="100%" height={220}>
+            <LineChart data={snapshots}>
+              <CartesianGrid stroke="#272d3a" strokeDasharray="3 3" />
+              <XAxis dataKey="date" tick={{ fontSize: 12 }} />
+              <YAxis tick={{ fontSize: 12 }} />
+              <Tooltip contentStyle={{ background: '#171b24', border: '1px solid #272d3a' }} />
+              <Line type="monotone" dataKey="value" name="Value" stroke="#4c6ef5" dot={false} />
+              <Line type="monotone" dataKey="cost" name="Cost" stroke="#63e6be" dot={false} />
+            </LineChart>
+          </ResponsiveContainer>
         </div>
       )}
 

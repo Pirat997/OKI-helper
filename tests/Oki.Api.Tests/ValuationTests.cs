@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Oki.Api.Tests;
 
@@ -28,6 +30,31 @@ public class ValuationApiTests(ApiFactory f) : IClassFixture<ApiFactory>
         var position = json.GetProperty("positions")[0];
         Assert.Equal("VAL", position.GetProperty("symbol").GetString());
         Assert.Equal(10m, position.GetProperty("changePercent").GetDecimal());
+    }
+
+    [Fact]
+    public async Task Fx_and_market_refresh_persist_rates_bars_and_snapshots()
+    {
+        var u = await f.LoginAsync("phase3@test.pl");
+        var acc = await (await u.PostAsJsonAsync("/api/accounts", new { type = "Brokerage", name = "FX", currency = "PLN" })).Content.ReadFromJsonAsync<Acc>();
+        var inst = await (await u.PostAsJsonAsync("/api/instruments", new { symbol = "PH3", name = "Phase Three", market = "US", type = "Stock", currency = "USD" })).Content.ReadFromJsonAsync<Inst>();
+        var txUrl = $"/api/accounts/{acc!.Id}/transactions";
+        await u.PostAsJsonAsync(txUrl, new { type = "Deposit", date = "2026-01-01", amount = 1000, currency = "USD", fxRate = 4m });
+        await u.PostAsJsonAsync(txUrl, new { type = "Buy", date = "2026-01-02", instrumentId = inst!.Id, quantity = 2, price = 50, currency = "USD", fxRate = 4m });
+
+        var refresh = await u.PostAsync("/api/market/refresh", null);
+        Assert.Equal(HttpStatusCode.OK, refresh.StatusCode);
+
+        var snapshots = await u.GetAsync($"/api/accounts/{acc.Id}/snapshots?days=365");
+        Assert.Equal(HttpStatusCode.OK, snapshots.StatusCode);
+        var list = await snapshots.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(list.GetArrayLength() >= 1);
+
+        var dbScope = f.Services.CreateScope();
+        var db = dbScope.ServiceProvider.GetRequiredService<Oki.Infrastructure.Persistence.AppDbContext>();
+        Assert.True(await db.FxRates.AnyAsync(r => r.Currency == "USD" && r.Mid == 4m));
+        Assert.True(await db.PriceBars.AnyAsync(p => p.InstrumentId == inst.Id));
+        Assert.True(await db.PortfolioSnapshots.AnyAsync(s => s.AccountId == acc.Id));
     }
 
     [Fact]

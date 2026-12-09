@@ -14,6 +14,13 @@ public interface IQuoteProvider
     Task<IReadOnlyList<PricePoint>?> GetHistoryAsync(string providerSymbol, string range, CancellationToken ct = default);
 }
 
+public interface IFxProvider
+{
+    Task<IReadOnlyList<FxQuote>> GetRatesAsync(DateOnly date, CancellationToken ct = default);
+}
+
+public record FxQuote(string Currency, decimal Mid);
+
 public static class HistoryRanges
 {
     private static readonly HashSet<string> Valid = ["1m", "6m", "1y", "5y", "max"];

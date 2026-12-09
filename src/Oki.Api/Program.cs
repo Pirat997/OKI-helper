@@ -35,6 +35,8 @@ builder.Services.AddScoped<MarketService>();
 builder.Services.AddScoped<ValuationService>();
 builder.Services.AddScoped<ProfileService>();
 builder.Services.AddScoped<AuditService>();
+builder.Services.AddScoped<MarketDataService>();
+builder.Services.AddHostedService<MarketDataRefreshWorker>();
 builder.Services.AddProblemDetails();
 
 builder.Services.AddIdentityCore<AppUser>(o =>
@@ -89,11 +91,19 @@ builder.Services.AddRateLimiter(o =>
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddOpenApi();
 builder.Services.AddMemoryCache();
-builder.Services.AddHttpClient<IQuoteProvider, YahooQuoteProvider>(c =>
+builder.Services.AddHttpClient<YahooQuoteProvider>(c =>
 {
     c.Timeout = TimeSpan.FromSeconds(10);
     c.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0");
 });
+builder.Services.AddHttpClient<StooqQuoteProvider>(c => c.Timeout = TimeSpan.FromSeconds(10));
+builder.Services.AddScoped<IQuoteProvider, CompositeQuoteProvider>();
+builder.Services.AddHttpClient<NbpFxProvider>(c =>
+{
+    c.Timeout = TimeSpan.FromSeconds(10);
+    c.DefaultRequestHeaders.UserAgent.ParseAdd("OKI-Helper/1.0");
+});
+builder.Services.AddScoped<IFxProvider, NbpFxProvider>();
 
 var app = builder.Build();
 
@@ -121,6 +131,7 @@ app.MapMarket();
 app.MapDashboard();
 app.MapProfile();
 app.MapAdmin();
+app.MapMarketData();
 
 app.Run();
 

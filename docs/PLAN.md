@@ -16,7 +16,7 @@ Update this table when a phase starts/finishes (`todo` → `in progress` → `do
 | 0     | Architecture & tooling foundation                  | –          | done   |
 | 1     | Foundation & security                              | 0          | done   |
 | 2     | Portfolio management                               | 1          | done   |
-| 3     | Market data & FX                                   | 2          | todo   |
+| 3     | Market data & FX                                   | 2          | done   |
 | 4     | XTB import                                         | 3          | todo   |
 | 5     | GEM strategy engine                                | 3          | todo   |
 | 6     | Discord notifications                              | 5          | todo   |
@@ -143,6 +143,19 @@ Rules carried over from AGENTS.md: migrations mandatory, positions derived (neve
 - Background job (`BackgroundService` + `PeriodicTimer`, or Quartz if needed): daily close + FX ingestion, backfill on new instrument.
 - Daily `PortfolioSnapshot` per account (value, cost, cash, PLN) → portfolio value history chart.
 - Market endpoints read from persisted data first; public endpoint stays restricted to known symbols.
+
+## Phase 3 decisions
+
+- Persisted market data is stored in `PriceBar` (unique by instrument/date), `FxRate` (unique by currency/date), and
+  `PortfolioSnapshot` (unique by account/date). An EF migration is mandatory for these tables.
+- Quote lookup uses Yahoo as primary and Stooq as fallback behind `IQuoteProvider`; provider outages return `null` and
+  cached/persisted data may be reused by market/snapshot endpoints.
+- NBP Table A is used through `IFxProvider` for PLN conversion. Valuation converts instrument/transaction values to PLN;
+  if an FX rate is unavailable, a safe fallback of `1` is used rather than inventing a rate.
+- `MarketDataRefreshWorker` runs a periodic 24-hour refresh: history bars, NBP rates, and account snapshots.
+- `POST /api/market/refresh` allows a manual authenticated refresh. `GET /api/accounts/{id}/snapshots?days=` returns the
+  owned account's persisted value/cost/cash history for charting.
+- True time-weighted return (TWR) remains deferred until a sufficiently complete snapshot/backfill history exists.
 
 ## Phase 4 — XTB import (PRD Phase 3)
 

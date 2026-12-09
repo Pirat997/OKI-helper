@@ -96,3 +96,33 @@ public static class AccountTypes
     public static readonly AccountType[] OnePerUser = [AccountType.IKE, AccountType.IKZE, AccountType.OKI];
     public static bool IsCappedToOne(AccountType t) => OnePerUser.Contains(t);
 }
+
+public class PriceBar
+{
+    public int Id { get; set; }
+    public int InstrumentId { get; set; }
+    public DateOnly Date { get; set; }
+    public decimal Close { get; set; }
+    public decimal? AdjClose { get; set; }
+    public string Currency { get; set; } = "PLN";
+    public string Source { get; set; } = "Yahoo";
+}
+
+public class FxRate
+{
+    public int Id { get; set; }
+    public DateOnly Date { get; set; }
+    public string Currency { get; set; } = "PLN";
+    public decimal Mid { get; set; }
+}
+
+public class PortfolioSnapshot
+{
+    public int Id { get; set; }
+    public int AccountId { get; set; }
+    public DateOnly Date { get; set; }
+    public decimal Value { get; set; }
+    public decimal Cost { get; set; }
+    public decimal Cash { get; set; }
+    public string Currency { get; set; } = "PLN";
+}

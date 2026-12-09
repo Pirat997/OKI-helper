@@ -18,6 +18,12 @@ public class FakeQuotes : IQuoteProvider
         Task.FromResult<IReadOnlyList<PricePoint>?>([new(new DateOnly(2026, 1, 1), 100m), new(new DateOnly(2026, 1, 2), 101m)]);
 }
 
+public class FakeFx : IFxProvider
+{
+    public Task<IReadOnlyList<FxQuote>> GetRatesAsync(DateOnly date, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<FxQuote>>([new FxQuote("PLN", 1m), new FxQuote("USD", 4m), new FxQuote("EUR", 4.5m)]);
+}
+
 public class ApiFactory : WebApplicationFactory<Program>
 {
     private readonly string _db = Path.Combine(Path.GetTempPath(), $"oki-test-{Guid.NewGuid():N}.db");
@@ -30,6 +36,8 @@ public class ApiFactory : WebApplicationFactory<Program>
         {
             s.RemoveAll<Oki.Application.Quotes.IQuoteProvider>();
             s.AddSingleton<Oki.Application.Quotes.IQuoteProvider, FakeQuotes>();
+            s.RemoveAll<Oki.Application.Quotes.IFxProvider>();
+            s.AddSingleton<Oki.Application.Quotes.IFxProvider, FakeFx>();
         });
     }
 

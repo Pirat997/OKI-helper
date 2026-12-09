@@ -15,6 +15,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, IEncryptor enc
     public DbSet<Transaction> Transactions => Set<Transaction>();
     public DbSet<UserProfile> Profiles => Set<UserProfile>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<PriceBar> PriceBars => Set<PriceBar>();
+    public DbSet<FxRate> FxRates => Set<FxRate>();
+    public DbSet<PortfolioSnapshot> PortfolioSnapshots => Set<PortfolioSnapshot>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -62,6 +65,24 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, IEncryptor enc
             e.Property(x => x.EntityId).HasMaxLength(50);
             e.Property(x => x.Details).HasMaxLength(500);
             e.HasIndex(x => x.UserId);
+        });
+        b.Entity<PriceBar>(e =>
+        {
+            e.Property(x => x.Currency).HasMaxLength(3);
+            e.Property(x => x.Source).HasMaxLength(20);
+            e.HasIndex(x => new { x.InstrumentId, x.Date }).IsUnique();
+            e.HasOne<Instrument>().WithMany().HasForeignKey(x => x.InstrumentId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<FxRate>(e =>
+        {
+            e.Property(x => x.Currency).HasMaxLength(3);
+            e.HasIndex(x => new { x.Currency, x.Date }).IsUnique();
+        });
+        b.Entity<PortfolioSnapshot>(e =>
+        {
+            e.Property(x => x.Currency).HasMaxLength(3);
+            e.HasIndex(x => new { x.AccountId, x.Date }).IsUnique();
+            e.HasOne<InvestmentAccount>().WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.Cascade);
         });
 
         ApplyEncryption(b);
