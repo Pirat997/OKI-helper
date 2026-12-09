@@ -8,6 +8,7 @@ Personal, multi-user web app to manage Polish retirement/investment accounts: **
 - Goal of the author: learn ASP.NET + React/TypeScript (works with Vue at work). Prefer clear, idiomatic code over clever abstractions.
 - Local-only for now. **Do not deploy anything** unless asked. Future target: free/cheap single VPS or Fly.io with Docker + HTTPS.
 - Not financial advice; show disclaimers on strategy features.
+- **Git:** all commits belong to the GitHub repo **Pirat997/OKI-helper** (origin). Verify git remote -v points there before committing, and always ask the user before pushing.
 
 ## 2. Stack
 | Layer | Tech |

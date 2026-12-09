@@ -1,30 +1,33 @@
 # OKI Investments → Personal Finance, Investment & Retirement Platform — Development Plan
 
 ## Problem
+
 The PRD (`Professional_Finance_Platform_Specification.docx`) describes a full wealth platform (portfolio, market data, XTB import,
 GEM, Discord alerts, IKE/IKZE/OKI planners, net worth, goals, tax optimization, AI). The repo (see `AGENTS.md`) already has a
 working base: .NET 10 minimal API + EF Core/SQLite + Identity/JWT, React 19 + TanStack Query + Recharts, accounts (IKE/IKZE/OKI),
 instrument catalog, transactions with weighted-average cost, Yahoo quotes, 13+ tests.
 
 ## Phase status
+
 Update this table when a phase starts/finishes (`todo` → `in progress` → `done`). Dependencies must be `done` first.
 
-| Phase | Title | Depends on | Status |
-|---|---|---|---|
-| 0 | Architecture & tooling foundation | – | done |
-| 1 | Foundation & security | 0 | todo |
-| 2 | Portfolio management | 1 | todo |
-| 3 | Market data & FX | 2 | todo |
-| 4 | XTB import | 3 | todo |
-| 5 | GEM strategy engine | 3 | todo |
-| 6 | Discord notifications | 5 | todo |
-| 7 | Retirement modules (IKZE/IKE/OKI) + bonds | 1, 2 | todo |
-| 8 | Net worth & goals | 3 | todo |
-| 9 | Retirement & tax optimization | 7 | todo |
-| 10 | AI assistant (outline only – design before coding) | 9 | todo |
-| 11 | Deployment (only when explicitly asked) | 9 | todo |
+| Phase | Title                                              | Depends on | Status |
+| ----- | -------------------------------------------------- | ---------- | ------ |
+| 0     | Architecture & tooling foundation                  | –          | done   |
+| 1     | Foundation & security                              | 0          | todo   |
+| 2     | Portfolio management                               | 1          | todo   |
+| 3     | Market data & FX                                   | 2          | todo   |
+| 4     | XTB import                                         | 3          | todo   |
+| 5     | GEM strategy engine                                | 3          | todo   |
+| 6     | Discord notifications                              | 5          | todo   |
+| 7     | Retirement modules (IKZE/IKE/OKI) + bonds          | 1, 2       | todo   |
+| 8     | Net worth & goals                                  | 3          | todo   |
+| 9     | Retirement & tax optimization                      | 7          | todo   |
+| 10    | AI assistant (outline only – design before coding) | 9          | todo   |
+| 11    | Deployment (only when explicitly asked)            | 9          | todo   |
 
 ## Executing a phase (rules for agents – keep token usage low)
+
 1. Read `AGENTS.md`, then **only** the "Cross-cutting concerns" section and the section of the phase you are doing. Don't read other phases.
 2. Inspect only the files you need for the phase (use the repository layout in `AGENTS.md`); don't explore the whole repo.
 3. Set the phase to `in progress` in the table above. Work in small steps; build and run `dotnet test` (and `npm run build` for web changes) after each meaningful step.
@@ -34,20 +37,23 @@ Update this table when a phase starts/finishes (`todo` → `in progress` → `do
 6. If the scope is unclear or a decision would change this plan, ask the user and record the decision in this file.
 
 Starter prompt for a new session (replace N):
+
 > Implement Phase N from docs/PLAN.md following the "Executing a phase" rules.
 
 ## Decisions (confirmed with user)
-| Topic | PRD says | Decision |
-|---|---|---|
-| Frontend | Vue 3 + Pinia + Tailwind + ApexCharts | **Keep React 19** + TanStack Query + Recharts; **add Tailwind v4** gradually |
-| Backend | ASP.NET Core 9, Clean Architecture | **.NET 10**, **light Clean Architecture**: `Oki.Domain` / `Oki.Application` / `Oki.Infrastructure` / `Oki.Api` |
-| Users | single investor, multi-user later | **Keep multi-user** with strict per-user isolation (404 on foreign data) |
-| Accounts | IKE/IKZE/OKI + brokerage + cash | Add **Brokerage** (taxable) + **Cash/Savings**; IKE/IKZE/OKI stay **one per user** (legal rule), Brokerage/Cash allow many |
-| DB | SQLite → PostgreSQL | SQLite now; keep code provider-agnostic; Postgres at deployment phase |
-| AI | v2 | High-level outline only (Phase 10) |
-| Phase order | Import (3) before Market data (4) | **Swap**: persisted prices + FX are needed by valuation, import matching, snapshots and GEM |
+
+| Topic       | PRD says                              | Decision                                                                                                                   |
+| ----------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Frontend    | Vue 3 + Pinia + Tailwind + ApexCharts | **Keep React 19** + TanStack Query + Recharts; **add Tailwind v4** gradually                                               |
+| Backend     | ASP.NET Core 9, Clean Architecture    | **.NET 10**, **light Clean Architecture**: `Oki.Domain` / `Oki.Application` / `Oki.Infrastructure` / `Oki.Api`             |
+| Users       | single investor, multi-user later     | **Keep multi-user** with strict per-user isolation (404 on foreign data)                                                   |
+| Accounts    | IKE/IKZE/OKI + brokerage + cash       | Add **Brokerage** (taxable) + **Cash/Savings**; IKE/IKZE/OKI stay **one per user** (legal rule), Brokerage/Cash allow many |
+| DB          | SQLite → PostgreSQL                   | SQLite now; keep code provider-agnostic; Postgres at deployment phase                                                      |
+| AI          | v2                                    | High-level outline only (Phase 10)                                                                                         |
+| Phase order | Import (3) before Market data (4)     | **Swap**: persisted prices + FX are needed by valuation, import matching, snapshots and GEM                                |
 
 ## Target architecture
+
 ```
 src/
   Oki.Domain/          Entities, enums, value objects, pure calculators (portfolio, GEM math, tax math, bonds). No deps.
@@ -61,10 +67,12 @@ tests/
   Oki.Api.Tests/       Integration tests (WebApplicationFactory, temp SQLite, fakes for all network ports).
 web/                   React 19 + TS + Vite + TanStack Query + Recharts + Tailwind v4 (+ Vitest)
 ```
+
 Rules carried over from AGENTS.md: migrations mandatory, positions derived (never stored), no network in tests, never delete
 `oki.db` (back it up before the restructure), comment only non-obvious code, disclaimers on strategy/tax features.
 
 ## Cross-cutting concerns (apply in every phase)
+
 - **Auditability:** every calculation that produces a recommendation/projection stores its inputs + version + result
   (`CalculationRun` table: type, userId, inputJson, outputJson, engineVersion, createdAt). Prices/FX/snapshots are persisted so
   results are reproducible.
@@ -79,6 +87,7 @@ Rules carried over from AGENTS.md: migrations mandatory, positions derived (neve
 ---
 
 ## Phase 0 — Architecture & tooling foundation
+
 - Back up `src\Oki.Api\oki.db`.
 - Create projects `Oki.Domain`, `Oki.Application`, `Oki.Infrastructure`; add to `Oki.slnx`; move code:
   Entities + `PortfolioCalculator` → Domain; DbContext, DbInitializer, migrations, Yahoo provider → Infrastructure
@@ -88,6 +97,7 @@ Rules carried over from AGENTS.md: migrations mandatory, positions derived (neve
 - Web: add Tailwind v4 (`@tailwindcss/vite`), keep dark theme tokens, new layout with sidebar nav; add Vitest + Testing Library.
 
 ## Phase 1 — Foundation & security
+
 - Roles (`User`, `Admin`) – role-ready; restrict shared instrument-catalog edits to Admin (or creator), first user = Admin.
 - `IEncryptor` (AES-256-GCM) + `[Encrypted]` value converter; key from env; startup fails outside Development without key.
 - `AuditLog` entity + SaveChanges interceptor (who/what/when, entity, action; no sensitive values) + auth events.
@@ -95,6 +105,7 @@ Rules carried over from AGENTS.md: migrations mandatory, positions derived (neve
 - User profile/settings: base currency (PLN), tax profile (gross salary – encrypted, tax scale: 12/32% vs 19% linear), locale.
 
 ## Phase 2 — Portfolio management
+
 - Account types: add `Brokerage`, `Cash`; unique `(UserId, Type)` only for IKE/IKZE/OKI (filtered index); migration.
 - Account currency; transaction currency + `FxRate` (to PLN); new tx types: `Interest`, `Tax` (withholding/Belka),
   `TransferIn`/`TransferOut` (between own accounts), `Split`.
@@ -105,6 +116,7 @@ Rules carried over from AGENTS.md: migrations mandatory, positions derived (neve
 - Web: Dashboard page (totals, allocation donut, per-account cards, top movers), improved account detail, tx edit form.
 
 ## Phase 3 — Market data (PRD Phase 4, moved earlier)
+
 - Persist `PriceBar` (instrumentId, date, close, adjClose, currency, source) and `FxRate` (NBP table A, date, currency, mid).
 - `IFxProvider` → NBP API client (`api.nbp.pl`); `IQuoteProvider` → Yahoo primary, Stooq fallback; outage tolerance.
 - Background job (`BackgroundService` + `PeriodicTimer`, or Quartz if needed): daily close + FX ingestion, backfill on new instrument.
@@ -112,6 +124,7 @@ Rules carried over from AGENTS.md: migrations mandatory, positions derived (neve
 - Market endpoints read from persisted data first; public endpoint stays restricted to known symbols.
 
 ## Phase 4 — XTB import (PRD Phase 3)
+
 - Parser for XTB exports (cash operations + closed/open positions; CSV per PRD, xlsx support as follow-up since XTB often exports xlsx).
 - Flow: upload → parse → **preview** (rows with status: new / duplicate / error / unmapped instrument) → user maps unknown
   symbols → commit. Max file size, strict validation.
@@ -120,6 +133,7 @@ Rules carried over from AGENTS.md: migrations mandatory, positions derived (neve
 - Web: Import wizard page. Sample anonymized XTB files as test fixtures.
 
 ## Phase 5 — GEM strategy engine
+
 - Config per user: equity-US / equity-exUS / bonds (+ T-bill/cash proxy) instruments (UCITS available in PL, e.g. CSPX/SXR8, EXUS/IWDA-ex, IBTA/EUNH – user-selected), lookback (12m default, optional 12-1), rebalance day.
 - Domain: relative momentum (US vs exUS), absolute momentum (winner vs T-bill/cash), signal = asset to hold.
 - Monthly `GemSignal` history persisted with inputs (auditability); rebalance suggestion vs current OKI/IKE holdings.
@@ -127,6 +141,7 @@ Rules carried over from AGENTS.md: migrations mandatory, positions derived (neve
 - Web: GEM page (current signal, momentum table, history, backtest chart) + disclaimer.
 
 ## Phase 6 — Notifications (Discord)
+
 - `INotifier` + Discord webhook implementation (webhook URL encrypted per user), test-send button, retry/backoff.
 - Events: GEM signal change, portfolio milestones (value thresholds, ATH), contribution-limit warnings (80/100%), monthly report
   (value, contributions, return, allocation, GEM status).
@@ -134,6 +149,7 @@ Rules carried over from AGENTS.md: migrations mandatory, positions derived (neve
 - Signal messenger / email: interface ready, implementation in future roadmap.
 
 ## Phase 7 — Retirement modules (IKZE / IKE / OKI) + treasury bonds
+
 - `TaxYearConfig` (per year: IKE limit, IKZE limit + self-employed limit, OKI limit/rules, PIT brackets, Belka 19%, IKZE exit tax 10%).
 - Contribution tracking per account per year (deposits − allowed corrections), progress bars, warnings on over-limit deposit.
 - **IKZE planner:** gross salary + tax scale → yearly tax refund, reinvested-refund projection, net at 65 after 10% flat tax;
@@ -146,6 +162,7 @@ Rules carried over from AGENTS.md: migrations mandatory, positions derived (neve
 - Web: Retirement hub with three planners + limits overview.
 
 ## Phase 8 — Net worth & goals
+
 - Manual `Asset` (real estate, car, cash outside brokers, PPK…) and `Liability` (mortgage, loans) – balances encrypted.
 - `NetWorthSnapshot` (monthly auto + manual), history chart, breakdown assets vs liabilities vs investments.
 - Goals: FIRE (expenses × 1/SWR), emergency fund (N months of expenses), retirement, house purchase, custom;
@@ -153,6 +170,7 @@ Rules carried over from AGENTS.md: migrations mandatory, positions derived (neve
 - Web: Net worth page, Goals page; milestones feed into Discord notifications.
 
 ## Phase 9 — Retirement & tax optimization
+
 - Optimizer: given monthly savings budget, salary/tax scale, horizon, expected returns and remaining yearly limits → compare
   scenarios (IKZE / IKE / OKI / brokerage / bonds) after tax at horizon; recommend allocation (fill wrappers in order of
   marginal after-tax benefit, respecting limits, liquidity needs and goals).
@@ -161,19 +179,23 @@ Rules carried over from AGENTS.md: migrations mandatory, positions derived (neve
 - Web: Tax optimizer page with scenario comparison chart + disclaimer.
 
 ## Phase 10 — AI assistant (outline only)
+
 - `IAiProvider` abstraction (cloud provider or local Ollama), explicit user opt-in, data minimization (aggregates, no
   identifiers), prompt + context logging for audit, read-only (AI never mutates data).
 - Features: Financial Assistant (Q&A over own data), Portfolio Review, Tax Advisor (on top of Phase 9 engine), Wealth Coach.
 - Detailed design deferred until Phases 0–9 are done.
 
 ## Phase 11 — Deployment (only when explicitly asked)
+
 - Multi-stage Dockerfile (API serves `web/dist`), Caddy HTTPS, env-based secrets (`Jwt__Key`, `Encryption__Key`),
   PostgreSQL provider + migration path (or SQLite on volume), nightly backups, GitHub Actions CI, locked-down CORS.
 
 ## Future roadmap (from PRD)
+
 Backtest enhancements, advanced tax optimization, AI assistant, Signal notifications, email reports, i18n PL/EN, PWA.
 
 ## Notes / risks
+
 - Yahoo endpoint is unofficial → persistence + Stooq fallback mitigate outages.
 - Tax/limit values change yearly and OKI rules are not final → always configurable, show "verify" warnings.
 - Restructure (Phase 0) touches everything → do it first, in small steps, with tests green after each move.
