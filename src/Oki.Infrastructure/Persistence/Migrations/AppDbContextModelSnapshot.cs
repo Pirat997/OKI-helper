@@ -206,6 +206,10 @@ namespace Oki.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ProviderSymbol")
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Symbol")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -229,6 +233,11 @@ namespace Oki.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -251,7 +260,8 @@ namespace Oki.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("UserId", "Type")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("\"Type\" IN ('IKE', 'IKZE', 'OKI')");
 
                     b.ToTable("Accounts");
                 });
@@ -271,7 +281,15 @@ namespace Oki.Infrastructure.Persistence.Migrations
                     b.Property<decimal>("Commission")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("TEXT");
+
                     b.Property<DateOnly>("Date")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("FxRate")
                         .HasColumnType("TEXT");
 
                     b.Property<int?>("InstrumentId")

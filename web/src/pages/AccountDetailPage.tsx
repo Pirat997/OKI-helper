@@ -3,43 +3,63 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
 import { api, type TransactionType } from '../api'
 
-const TYPES: TransactionType[] = ['Deposit', 'Withdrawal', 'Buy', 'Sell', 'Dividend', 'Fee']
+const TYPES: TransactionType[] = ['Deposit', 'Withdrawal', 'Buy', 'Sell', 'Dividend', 'Fee', 'Interest', 'Tax', 'TransferIn', 'TransferOut', 'Split']
 const fmt = (n: number, d = 2) => n.toLocaleString('pl-PL', { minimumFractionDigits: d, maximumFractionDigits: d })
 const today = () => new Date().toISOString().slice(0, 10)
+const PAGE_SIZE = 20
+
+const emptyForm = { type: 'Deposit' as TransactionType, date: today(), instrumentId: '', quantity: '', price: '', commission: '', amount: '', note: '' }
 
 export default function AccountDetailPage() {
   const id = Number(useParams().id)
   const qc = useQueryClient()
-  const refresh = () => { qc.invalidateQueries({ queryKey: ['summary', id] }); qc.invalidateQueries({ queryKey: ['transactions', id] }) }
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ['summary', id] })
+    qc.invalidateQueries({ queryKey: ['transactions', id] })
+    qc.invalidateQueries({ queryKey: ['valuation', id] })
+  }
 
   const { data: account } = useQuery({ queryKey: ['accounts'], queryFn: api.accounts, select: (l) => l.find((a) => a.id === id) })
   const { data: summary } = useQuery({ queryKey: ['summary', id], queryFn: () => api.summary(id) })
-  const { data: txs = [] } = useQuery({ queryKey: ['transactions', id], queryFn: () => api.transactions(id) })
+  const { data: valuation } = useQuery({ queryKey: ['valuation', id], queryFn: () => api.accountValuation(id) })
   const { data: instruments = [] } = useQuery({ queryKey: ['instruments', ''], queryFn: () => api.instruments('') })
 
-  const [type, setType] = useState<TransactionType>('Deposit')
-  const [date, setDate] = useState(today())
-  const [instrumentId, setInstrumentId] = useState('')
-  const [quantity, setQuantity] = useState('')
-  const [price, setPrice] = useState('')
-  const [commission, setCommission] = useState('')
-  const [amount, setAmount] = useState('')
-  const [note, setNote] = useState('')
+  const [page, setPage] = useState(1)
+  const [typeFilter, setTypeFilter] = useState<TransactionType | ''>('')
+  const { data: txPage } = useQuery({
+    queryKey: ['transactions', id, page, typeFilter],
+    queryFn: () => api.transactions(id, { page, pageSize: PAGE_SIZE, type: typeFilter || undefined }),
+  })
+  const txs = txPage?.items ?? []
+  const totalPages = txPage ? Math.max(1, Math.ceil(txPage.total / PAGE_SIZE)) : 1
+
+  const [editingId, setEditingId] = useState<number | null>(null)
+  const [form, setForm] = useState(emptyForm)
   const [error, setError] = useState('')
 
-  const isTrade = type === 'Buy' || type === 'Sell'
-  const needsInstrument = isTrade || type === 'Dividend'
+  const isTrade = form.type === 'Buy' || form.type === 'Sell'
+  const isSplit = form.type === 'Split'
+  const needsInstrument = isTrade || isSplit || form.type === 'Dividend'
+
+  const buildInput = () => ({
+    type: form.type, date: form.date, note: form.note || null,
+    instrumentId: needsInstrument ? Number(form.instrumentId) || null : null,
+    quantity: isTrade || isSplit ? Number(form.quantity) : null,
+    price: isTrade ? Number(form.price) : null,
+    commission: isTrade ? Number(form.commission) || 0 : null,
+    amount: isTrade || isSplit ? null : Number(form.amount),
+  })
+
+  const resetForm = () => { setForm(emptyForm); setEditingId(null) }
 
   const add = useMutation({
-    mutationFn: () => api.addTransaction(id, {
-      type, date, note: note || null,
-      instrumentId: needsInstrument ? Number(instrumentId) || null : null,
-      quantity: isTrade ? Number(quantity) : null,
-      price: isTrade ? Number(price) : null,
-      commission: isTrade ? Number(commission) || 0 : null,
-      amount: isTrade ? null : Number(amount),
-    }),
-    onSuccess: () => { setQuantity(''); setPrice(''); setCommission(''); setAmount(''); setNote(''); setError(''); refresh() },
+    mutationFn: () => api.addTransaction(id, buildInput()),
+    onSuccess: () => { resetForm(); setError(''); refresh() },
+    onError: (e: Error) => setError(e.message),
+  })
+  const update = useMutation({
+    mutationFn: (txId: number) => api.updateTransaction(id, txId, buildInput()),
+    onSuccess: () => { resetForm(); setError(''); refresh() },
     onError: (e: Error) => setError(e.message),
   })
   const remove = useMutation({
@@ -48,7 +68,16 @@ export default function AccountDetailPage() {
     onError: (e: Error) => alert(e.message),
   })
 
-  const submit = (e: FormEvent) => { e.preventDefault(); add.mutate() }
+  const submit = (e: FormEvent) => { e.preventDefault(); editingId ? update.mutate(editingId) : add.mutate() }
+
+  const startEdit = (t: typeof txs[number]) => {
+    setEditingId(t.id)
+    setForm({
+      type: t.type, date: t.date, instrumentId: t.instrumentId ? String(t.instrumentId) : '',
+      quantity: t.quantity != null ? String(t.quantity) : '', price: t.price != null ? String(t.price) : '',
+      commission: t.commission ? String(t.commission) : '', amount: t.amount ? String(t.amount) : '', note: t.note ?? '',
+    })
+  }
 
   return (
     <>
@@ -59,40 +88,54 @@ export default function AccountDetailPage() {
         <div className="stats">
           <div><span className="muted">Cash</span><strong className={summary.cash < 0 ? 'down' : ''}>{fmt(summary.cash)}</strong></div>
           <div><span className="muted">Deposits</span><strong>{fmt(summary.totalDeposits - summary.totalWithdrawals)}</strong></div>
-          <div><span className="muted">Dividends</span><strong>{fmt(summary.dividends)}</strong></div>
-          <div><span className="muted">Fees</span><strong>{fmt(summary.fees)}</strong></div>
+          <div><span className="muted">Dividends + interest</span><strong>{fmt(summary.dividends + summary.interest)}</strong></div>
+          <div><span className="muted">Fees + tax</span><strong>{fmt(summary.fees + summary.taxPaid)}</strong></div>
           <div><span className="muted">Realized P/L</span><strong className={summary.realizedPnl >= 0 ? 'up' : 'down'}>{fmt(summary.realizedPnl)}</strong></div>
+          {valuation?.marketValue != null && (
+            <div><span className="muted">Unrealized P/L</span><strong className={(valuation.unrealizedPnl ?? 0) >= 0 ? 'up' : 'down'}>{fmt(valuation.unrealizedPnl ?? 0)}</strong></div>
+          )}
+          {valuation?.xirr != null && (
+            <div><span className="muted">XIRR</span><strong className={valuation.xirr >= 0 ? 'up' : 'down'}>{(valuation.xirr * 100).toFixed(1)}%</strong></div>
+          )}
         </div>
       )}
 
       <h3>Positions</h3>
       <table>
-        <thead><tr><th>Symbol</th><th>Name</th><th className="num">Quantity</th><th className="num">Avg cost</th><th className="num">Cost basis</th></tr></thead>
+        <thead><tr><th>Symbol</th><th>Name</th><th className="num">Quantity</th><th className="num">Avg cost</th><th className="num">Cost basis</th><th className="num">Price</th><th className="num">Market value</th><th className="num">Unrealized P/L</th></tr></thead>
         <tbody>
-          {summary?.positions.map((p) => (
-            <tr key={p.instrumentId}>
-              <td><strong>{p.symbol}</strong></td><td>{p.name}</td>
-              <td className="num">{fmt(p.quantity, 4)}</td>
-              <td className="num">{fmt(p.averageCost)} <span className="muted">{p.currency}</span></td>
-              <td className="num">{fmt(p.costBasis)}</td>
-            </tr>
-          ))}
-          {summary?.positions.length === 0 && <tr><td colSpan={5}>No open positions.</td></tr>}
+          {(valuation?.positions ?? summary?.positions ?? []).map((p) => {
+            const pv = valuation?.positions.find((x) => x.instrumentId === p.instrumentId)
+            return (
+              <tr key={p.instrumentId}>
+                <td><strong>{p.symbol}</strong></td><td>{p.name}</td>
+                <td className="num">{fmt(p.quantity, 4)}</td>
+                <td className="num">{fmt(p.averageCost)} <span className="muted">{p.currency}</span></td>
+                <td className="num">{fmt(p.costBasis)}</td>
+                <td className="num">{pv?.price != null ? fmt(pv.price) : '—'}</td>
+                <td className="num">{pv?.marketValue != null ? fmt(pv.marketValue) : '—'}</td>
+                <td className={`num ${(pv?.unrealizedPnl ?? 0) >= 0 ? 'up' : 'down'}`}>
+                  {pv?.unrealizedPnl != null ? `${fmt(pv.unrealizedPnl)} (${fmt(pv.unrealizedPnlPercent ?? 0, 1)}%)` : '—'}
+                </td>
+              </tr>
+            )
+          })}
+          {(summary?.positions.length ?? 0) === 0 && <tr><td colSpan={8}>No open positions.</td></tr>}
         </tbody>
       </table>
-      <p className="muted">All amounts are treated as account currency (PLN); cost basis includes buy commissions.</p>
+      <p className="muted">Amounts are shown at face value per currency (no FX conversion yet); cost basis includes buy commissions.</p>
 
       <form className="card" onSubmit={submit}>
-        <h3>Add transaction</h3>
+        <h3>{editingId ? `Edit transaction #${editingId}` : 'Add transaction'}</h3>
         <label>Type
-          <select value={type} onChange={(e) => setType(e.target.value as TransactionType)}>
+          <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as TransactionType })}>
             {TYPES.map((t) => <option key={t}>{t}</option>)}
           </select>
         </label>
-        <label>Date<input type="date" required value={date} onChange={(e) => setDate(e.target.value)} /></label>
+        <label>Date<input type="date" required value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></label>
         {needsInstrument && (
           <label>Instrument
-            <select required value={instrumentId} onChange={(e) => setInstrumentId(e.target.value)}>
+            <select required value={form.instrumentId} onChange={(e) => setForm({ ...form, instrumentId: e.target.value })}>
               <option value="">Select…</option>
               {instruments.map((i) => <option key={i.id} value={i.id}>{i.symbol} — {i.name}</option>)}
             </select>
@@ -100,19 +143,30 @@ export default function AccountDetailPage() {
         )}
         {isTrade ? (
           <>
-            <label>Quantity<input type="number" step="any" min="0" required value={quantity} onChange={(e) => setQuantity(e.target.value)} /></label>
-            <label>Price per unit<input type="number" step="any" min="0" required value={price} onChange={(e) => setPrice(e.target.value)} /></label>
-            <label>Commission<input type="number" step="any" min="0" value={commission} onChange={(e) => setCommission(e.target.value)} /></label>
+            <label>Quantity<input type="number" step="any" min="0" required value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} /></label>
+            <label>Price per unit<input type="number" step="any" min="0" required value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} /></label>
+            <label>Commission<input type="number" step="any" min="0" value={form.commission} onChange={(e) => setForm({ ...form, commission: e.target.value })} /></label>
           </>
+        ) : isSplit ? (
+          <label>Split ratio <span className="muted">(e.g. 2 for a 2-for-1 split)</span>
+            <input type="number" step="any" min="0" required value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} />
+          </label>
         ) : (
-          <label>Amount<input type="number" step="any" min="0" required value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
+          <label>Amount<input type="number" step="any" min="0" required value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></label>
         )}
-        <label>Note<input value={note} onChange={(e) => setNote(e.target.value)} /></label>
+        <label>Note<input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></label>
         {error && <p className="error">{error}</p>}
-        <button type="submit">Add</button>
+        <button type="submit">{editingId ? 'Save' : 'Add'}</button>
+        {editingId && <button type="button" className="secondary" onClick={resetForm}>Cancel</button>}
       </form>
 
       <h3>Transactions</h3>
+      <label>Filter by type
+        <select value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value as TransactionType | ''); setPage(1) }}>
+          <option value="">All</option>
+          {TYPES.map((t) => <option key={t}>{t}</option>)}
+        </select>
+      </label>
       <table>
         <thead><tr><th>Date</th><th>Type</th><th>Symbol</th><th className="num">Qty</th><th className="num">Price</th><th className="num">Commission</th><th className="num">Amount</th><th /></tr></thead>
         <tbody>
@@ -121,12 +175,22 @@ export default function AccountDetailPage() {
               <td>{t.date}</td><td>{t.type}</td><td>{t.symbol}</td>
               <td className="num">{t.quantity ?? ''}</td><td className="num">{t.price ?? ''}</td>
               <td className="num">{t.commission ? fmt(t.commission) : ''}</td><td className="num">{fmt(t.amount)}</td>
-              <td><button className="secondary" onClick={() => confirm('Delete transaction?') && remove.mutate(t.id)}>Delete</button></td>
+              <td>
+                <button className="secondary" onClick={() => startEdit(t)}>Edit</button>{' '}
+                <button className="secondary" onClick={() => confirm('Delete transaction?') && remove.mutate(t.id)}>Delete</button>
+              </td>
             </tr>
           ))}
           {txs.length === 0 && <tr><td colSpan={8}>No transactions yet.</td></tr>}
         </tbody>
       </table>
+      {totalPages > 1 && (
+        <div className="ranges">
+          <button className="secondary" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>← Prev</button>
+          <span className="muted">Page {page} / {totalPages}</span>
+          <button className="secondary" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>Next →</button>
+        </div>
+      )}
     </>
   )
 }

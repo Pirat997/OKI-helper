@@ -32,6 +32,7 @@ builder.Services.AddScoped<AccountService>();
 builder.Services.AddScoped<InstrumentService>();
 builder.Services.AddScoped<TransactionService>();
 builder.Services.AddScoped<MarketService>();
+builder.Services.AddScoped<ValuationService>();
 builder.Services.AddScoped<ProfileService>();
 builder.Services.AddScoped<AuditService>();
 builder.Services.AddProblemDetails();
@@ -117,6 +118,7 @@ app.MapAccounts();
 app.MapInstruments();
 app.MapTransactions();
 app.MapMarket();
+app.MapDashboard();
 app.MapProfile();
 app.MapAdmin();
 

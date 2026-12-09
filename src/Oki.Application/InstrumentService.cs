@@ -3,8 +3,8 @@ using Oki.Domain;
 
 namespace Oki.Application;
 
-public record InstrumentRequest(string Symbol, string Name, string? Isin, Market Market, InstrumentType Type, string Currency);
-public record InstrumentDto(int Id, string Symbol, string Name, string? Isin, Market Market, InstrumentType Type, string Currency, bool CanEdit);
+public record InstrumentRequest(string Symbol, string Name, string? Isin, Market Market, InstrumentType Type, string Currency, string? ProviderSymbol);
+public record InstrumentDto(int Id, string Symbol, string Name, string? Isin, Market Market, InstrumentType Type, string Currency, bool CanEdit, string ProviderSymbol);
 
 public class InstrumentService(IAppDbContext db, ICurrentUser user)
 {
@@ -12,7 +12,16 @@ public class InstrumentService(IAppDbContext db, ICurrentUser user)
     private bool CanEdit(Instrument i) => user.IsAdmin || (i.CreatedByUserId is not null && i.CreatedByUserId == user.UserIdOrNull);
     private const string NotAllowed = "Only the creator of an instrument or an admin can change it.";
 
-    private InstrumentDto ToDto(Instrument i) => new(i.Id, i.Symbol, i.Name, i.Isin, i.Market, i.Type, i.Currency, CanEdit(i));
+    // Default provider symbol when not explicitly overridden: GPW stocks use the Yahoo ".WA" suffix, US symbols
+    // are used as-is; "Other" (e.g. UCITS ETFs on Xetra/Amsterdam) must be set explicitly (e.g. "VWCE.DE").
+    public static string DefaultProviderSymbol(Market market, string symbol) => market switch
+    {
+        Market.GPW => $"{symbol}.WA",
+        _ => symbol,
+    };
+
+    private InstrumentDto ToDto(Instrument i) =>
+        new(i.Id, i.Symbol, i.Name, i.Isin, i.Market, i.Type, i.Currency, CanEdit(i), i.ProviderSymbol ?? DefaultProviderSymbol(i.Market, i.Symbol));
 
     private static Dictionary<string, string[]>? Validate(InstrumentRequest r)
     {
@@ -39,7 +48,12 @@ public class InstrumentService(IAppDbContext db, ICurrentUser user)
         var symbol = r.Symbol.Trim().ToUpperInvariant();
         if (await db.Instruments.AnyAsync(i => i.Symbol == symbol && i.Market == r.Market))
             return Result<InstrumentDto>.Conflict($"{symbol} already exists on {r.Market}.");
-        var i = new Instrument { Symbol = symbol, Name = r.Name.Trim(), Isin = r.Isin?.Trim().ToUpperInvariant(), Market = r.Market, Type = r.Type, Currency = r.Currency.Trim().ToUpperInvariant(), CreatedByUserId = user.UserId };
+        var i = new Instrument
+        {
+            Symbol = symbol, Name = r.Name.Trim(), Isin = r.Isin?.Trim().ToUpperInvariant(), Market = r.Market, Type = r.Type,
+            Currency = r.Currency.Trim().ToUpperInvariant(), CreatedByUserId = user.UserId,
+            ProviderSymbol = string.IsNullOrWhiteSpace(r.ProviderSymbol) ? null : r.ProviderSymbol.Trim(),
+        };
         db.Instruments.Add(i);
         await db.SaveChangesAsync();
         return Result<InstrumentDto>.Ok(ToDto(i));
@@ -56,6 +70,7 @@ public class InstrumentService(IAppDbContext db, ICurrentUser user)
             return Result<InstrumentDto>.Conflict($"{symbol} already exists on {r.Market}.");
         i.Symbol = symbol; i.Name = r.Name.Trim(); i.Isin = r.Isin?.Trim().ToUpperInvariant();
         i.Market = r.Market; i.Type = r.Type; i.Currency = r.Currency.Trim().ToUpperInvariant();
+        i.ProviderSymbol = string.IsNullOrWhiteSpace(r.ProviderSymbol) ? null : r.ProviderSymbol.Trim();
         await db.SaveChangesAsync();
         return Result<InstrumentDto>.Ok(ToDto(i));
     }

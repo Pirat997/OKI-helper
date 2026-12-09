@@ -1,21 +1,41 @@
-export type AccountType = 'IKE' | 'IKZE' | 'OKI'
+export type AccountType = 'IKE' | 'IKZE' | 'OKI' | 'Brokerage' | 'Cash'
 export type Market = 'GPW' | 'US' | 'Other'
 export type InstrumentType = 'Stock' | 'ETF' | 'Bond'
 
-export interface Account { id: number; type: AccountType; name: string; provider?: string | null; openedOn?: string | null }
-export interface Instrument { id: number; symbol: string; name: string; isin?: string | null; market: Market; type: InstrumentType; currency: string; canEdit: boolean }
+export interface Account { id: number; type: AccountType; name: string; provider?: string | null; openedOn?: string | null; currency: string }
+export interface Instrument { id: number; symbol: string; name: string; isin?: string | null; market: Market; type: InstrumentType; currency: string; canEdit: boolean; providerSymbol: string }
+export interface InstrumentInput { symbol: string; name: string; isin?: string | null; market: Market; type: InstrumentType; currency: string; providerSymbol?: string | null }
 export interface PricePoint { date: string; close: number }
 export interface History { symbol: string; name: string; currency: string; range: string; points: PricePoint[] }
 export type HistoryRange = '1m' | '6m' | '1y' | '5y' | 'max'
 export interface MarketItem { symbol: string; name: string; market: string; type: InstrumentType; currency: string; price: number | null; change: number | null; changePercent: number | null; time: string | null }
-export type TransactionType = 'Deposit' | 'Withdrawal' | 'Buy' | 'Sell' | 'Dividend' | 'Fee'
-export interface Transaction { id: number; type: TransactionType; date: string; instrumentId?: number | null; symbol?: string | null; quantity?: number | null; price?: number | null; commission: number; amount: number; note?: string | null }
-export interface TransactionInput { type: TransactionType; date: string; instrumentId?: number | null; quantity?: number | null; price?: number | null; commission?: number | null; amount?: number | null; note?: string | null }
+export type TransactionType = 'Deposit' | 'Withdrawal' | 'Buy' | 'Sell' | 'Dividend' | 'Fee' | 'Interest' | 'Tax' | 'TransferIn' | 'TransferOut' | 'Split'
+export interface Transaction { id: number; type: TransactionType; date: string; instrumentId?: number | null; symbol?: string | null; quantity?: number | null; price?: number | null; commission: number; amount: number; note?: string | null; currency: string; fxRate: number }
+export interface TransactionInput { type: TransactionType; date: string; instrumentId?: number | null; quantity?: number | null; price?: number | null; commission?: number | null; amount?: number | null; note?: string | null; currency?: string | null; fxRate?: number | null }
+export interface TransactionPage { items: Transaction[]; total: number; page: number; pageSize: number }
+export interface TransactionFilters { page?: number; pageSize?: number; type?: TransactionType; instrumentId?: number; from?: string; to?: string }
 export interface Position { instrumentId: number; symbol: string; name: string; currency: string; quantity: number; averageCost: number; costBasis: number }
-export interface Summary { cash: number; totalDeposits: number; totalWithdrawals: number; dividends: number; fees: number; realizedPnl: number; positions: Position[] }
+export interface Summary { cash: number; totalDeposits: number; totalWithdrawals: number; dividends: number; fees: number; realizedPnl: number; interest: number; taxPaid: number; transferIn: number; transferOut: number; positions: Position[] }
 export interface Auth { token: string; email: string; displayName?: string | null; roles?: string[] }
 export type TaxScale = 'Progressive' | 'Linear'
 export interface Profile { baseCurrency: string; locale: string; taxScale: TaxScale; grossSalary: number | null }
+
+export interface PositionValuation {
+  instrumentId: number; symbol: string; name: string; currency: string; assetClass: InstrumentType; region: Market
+  quantity: number; averageCost: number; costBasis: number; price: number | null; marketValue: number | null
+  unrealizedPnl: number | null; unrealizedPnlPercent: number | null; changePercent: number | null
+}
+export interface AccountValuation {
+  accountId: number; type: AccountType; name: string; currency: string; cash: number; costBasis: number
+  marketValue: number | null; unrealizedPnl: number | null; realizedPnl: number; xirr: number | null
+  positions: PositionValuation[]
+}
+export interface AllocationSlice { key: string; value: number }
+export interface Dashboard {
+  totalCash: number; totalCostBasis: number; totalMarketValue: number | null; totalUnrealizedPnl: number | null
+  totalRealizedPnl: number; xirr: number | null; accounts: AccountValuation[]
+  byAssetClass: AllocationSlice[]; byCurrency: AllocationSlice[]; byRegion: AllocationSlice[]; topMovers: PositionValuation[]
+}
 
 const TOKEN_KEY = 'oki.auth'
 
@@ -70,13 +90,28 @@ export const api = {
     request<History>('GET', `/api/market/history/${encodeURIComponent(symbol)}?range=${range}`),
   accounts: () => request<Account[]>('GET', '/api/accounts'),
   createAccount: (a: Omit<Account, 'id'>) => request<Account>('POST', '/api/accounts', a),
+  updateAccount: (id: number, a: Omit<Account, 'id'>) => request<Account>('PUT', `/api/accounts/${id}`, a),
   deleteAccount: (id: number) => request<void>('DELETE', `/api/accounts/${id}`),
-  transactions: (accountId: number) => request<Transaction[]>('GET', `/api/accounts/${accountId}/transactions`),
+  transactions: (accountId: number, f: TransactionFilters = {}) => {
+    const params = new URLSearchParams()
+    if (f.page) params.set('page', String(f.page))
+    if (f.pageSize) params.set('pageSize', String(f.pageSize))
+    if (f.type) params.set('type', f.type)
+    if (f.instrumentId) params.set('instrumentId', String(f.instrumentId))
+    if (f.from) params.set('from', f.from)
+    if (f.to) params.set('to', f.to)
+    const qs = params.toString()
+    return request<TransactionPage>('GET', `/api/accounts/${accountId}/transactions${qs ? `?${qs}` : ''}`)
+  },
   addTransaction: (accountId: number, t: TransactionInput) => request<{ id: number }>('POST', `/api/accounts/${accountId}/transactions`, t),
+  updateTransaction: (accountId: number, id: number, t: TransactionInput) =>
+    request<Transaction>('PUT', `/api/accounts/${accountId}/transactions/${id}`, t),
   deleteTransaction: (accountId: number, id: number) => request<void>('DELETE', `/api/accounts/${accountId}/transactions/${id}`),
   summary: (accountId: number) => request<Summary>('GET', `/api/accounts/${accountId}/summary`),
+  accountValuation: (accountId: number) => request<AccountValuation>('GET', `/api/accounts/${accountId}/valuation`),
+  dashboard: () => request<Dashboard>('GET', '/api/dashboard'),
   instruments: (q = '') => request<Instrument[]>('GET', `/api/instruments?q=${encodeURIComponent(q)}`),
-  createInstrument: (i: Omit<Instrument, 'id' | 'canEdit'>) => request<Instrument>('POST', '/api/instruments', i),
+  createInstrument: (i: InstrumentInput) => request<Instrument>('POST', '/api/instruments', i),
   deleteInstrument: (id: number) => request<void>('DELETE', `/api/instruments/${id}`),
 }
 

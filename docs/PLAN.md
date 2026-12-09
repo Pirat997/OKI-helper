@@ -15,7 +15,7 @@ Update this table when a phase starts/finishes (`todo` → `in progress` → `do
 | ----- | -------------------------------------------------- | ---------- | ------ |
 | 0     | Architecture & tooling foundation                  | –          | done   |
 | 1     | Foundation & security                              | 0          | done   |
-| 2     | Portfolio management                               | 1          | todo   |
+| 2     | Portfolio management                               | 1          | done   |
 | 3     | Market data & FX                                   | 2          | todo   |
 | 4     | XTB import                                         | 3          | todo   |
 | 5     | GEM strategy engine                                | 3          | todo   |
@@ -121,6 +121,20 @@ Rules carried over from AGENTS.md: migrations mandatory, positions derived (neve
 - Valuation: quotes for held instruments → market value, unrealized P/L, total return, allocation (by account, asset class,
   currency, region), XIRR/TWR per account and total.
 - Web: Dashboard page (totals, allocation donut, per-account cards, top movers), improved account detail, tx edit form.
+
+## Phase 2 decisions
+
+- `FxRate` is stored on each transaction and `Currency` on each account/transaction, but **not yet applied** to cash/P&L math —
+  all amounts remain face value (consistent with the existing "no FX" limitation). Real NBP-based conversion to PLN is Phase 3
+  work; valuation/dashboard totals become `null` instead of silently mixing currencies when any held position lacks a quote.
+- XIRR is implemented now (money-weighted return from external flows — Deposit/TransferIn/Withdrawal/TransferOut — to today's
+  cash + market value). True time-weighted return (TWR) needs persisted daily snapshots and is deferred to Phase 3.
+- `Brokerage`/`Cash` accounts allow multiple per user; `IKE`/`IKZE`/`OKI` stay capped at one via a filtered unique index
+  (`AccountTypes.IsCappedToOne`), replacing the old plain `(UserId, Type)` unique index.
+- `Instrument.ProviderSymbol` defaults via `InstrumentService.DefaultProviderSymbol`: GPW → `{symbol}.WA`, everything else
+  (US, Other) → the symbol unchanged. UCITS ETFs on Xetra/Amsterdam (`Market.Other`) need an explicit override (e.g. `VWCE.DE`).
+- `GET /api/accounts/{id}/transactions` now returns a paged envelope (`{ items, total, page, pageSize }`) instead of a plain
+  array — a deliberate breaking change, updated in both API tests and the web client.
 
 ## Phase 3 — Market data (PRD Phase 4, moved earlier)
 

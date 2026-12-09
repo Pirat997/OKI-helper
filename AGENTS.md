@@ -24,7 +24,7 @@ Environment: Windows, PowerShell. .NET SDK 10, Node 22.
 ```powershell
 dotnet run --project src\Oki.Api      # API  http://localhost:5241 (creates/migrates src\Oki.Api\oki.db)
 cd web; npm install; npm run dev      # Web  http://localhost:5173 (Vite proxies /api -> :5241)
-dotnet test                           # 30+ tests, use temp SQLite DBs and a fake quote provider
+dotnet test                           # 40+ tests, use temp SQLite DBs and a fake quote provider
 cd web; npm run build                 # tsc + vite build (delete web\dist afterwards; it is git-ignored)
 dotnet tool restore
 dotnet dotnet-ef migrations add <Name> --project src/Oki.Infrastructure --startup-project src/Oki.Api -o Persistence/Migrations   # after changing entities
@@ -42,7 +42,7 @@ Gotchas:
 src/Oki.Domain/             Entities + enums (incl. UserProfile, AuditLog, `[Encrypted]` attribute, Roles), Portfolio/PortfolioCalculator (pure logic). No dependencies.
 src/Oki.Application/        Ports (IAppDbContext, IClock, ICurrentUser, IEncryptor, IAuditLog, IQuoteProvider + Quote/PricePoint), Result<T>,
                             services: AccountService, InstrumentService, TransactionService, MarketService (default market list),
-                            ProfileService, AuditService
+                            ProfileService, AuditService, ValuationService (account/dashboard valuation, allocation, XIRR)
 src/Oki.Infrastructure/     Persistence/ (AppDbContext incl. [Encrypted] value converters, AppUser, DbInitializer, IdentitySeeder, AuditInterceptor,
                             AuditLogService, Migrations/), Security/AesGcmEncryptor, Quotes/YahooQuoteProvider
                             (cache: quote 1 min, history 10 min), SystemClock, DependencyInjection.AddInfrastructure
@@ -51,15 +51,15 @@ src/Oki.Api/                Composition root + HTTP only
   CurrentUser.cs            ICurrentUser from the JWT NameIdentifier claim
   Endpoints/                Thin endpoints calling Application services; ResultExtensions maps Result<T> -> HTTP
                             (Invalid 400, NotFound 404, Conflict 409 {error}, Forbidden 403 {error}, Unavailable 502); AuthEndpoints (Identity/JWT) lives here;
-                            ProfileEndpoints, AdminEndpoints (Admin role only)
-tests/Oki.Domain.Tests/     PortfolioCalculatorTests
+                            ProfileEndpoints, AdminEndpoints (Admin role only), DashboardEndpoints (/api/dashboard)
+tests/Oki.Domain.Tests/     PortfolioCalculatorTests, XirrCalculatorTests
 tests/Oki.Api.Tests/        ApiTests.cs (auth, accounts, instruments, market, error handling), TransactionTests.cs (API),
-                            SecurityTests.cs (encryptor, roles, audit, profile, lockout, rate limit, startup)
+                            SecurityTests.cs (encryptor, roles, audit, profile, lockout, rate limit, startup), ValuationTests.cs
 web/src/
   api.ts                    Typed fetch client, auth token in localStorage ("oki.auth"), 401 -> /login
   App.tsx                   Routes (public vs authenticated)
   Layout.tsx                Sidebar layout (Tailwind utilities); Layout.test.tsx = Vitest + Testing Library example
-  pages/                    HomePage, StockPage, LoginPage, AccountsPage, AccountDetailPage, InstrumentsPage, SettingsPage
+  pages/                    HomePage, StockPage, LoginPage, DashboardPage, AccountsPage, AccountDetailPage, InstrumentsPage, SettingsPage
   style.css                 Tailwind v4 theme tokens (dark) + legacy global stylesheet (migrate to utilities gradually)
 ```
 Dependency rule: Api -> Infrastructure -> Application -> Domain. Domain/Application never reference Identity or ASP.NET.
@@ -67,14 +67,16 @@ Services get the current user through `ICurrentUser`, never from `HttpContext`.
 
 ## 5. Domain rules & conventions
 - **Ownership:** every account belongs to one user; all account/transaction queries filter by the JWT `NameIdentifier`. Non-owned resources return **404**, not 403.
-- **One account per type per user** (IKE, IKZE, OKI): unique index `(UserId, Type)`; duplicate -> 409.
-- **Instruments** are a shared catalog: any logged-in user can add, but only the creator (`CreatedByUserId`) or an Admin can edit/delete (else **403**); legacy rows without creator are admin-only. DTO has `canEdit`. Unique `(Symbol, Market)`; symbol/ISIN/currency upper-cased. Cannot delete an instrument used by transactions (409).
-- **Transactions:** `Deposit | Withdrawal | Buy | Sell | Dividend | Fee`.
-  - Deposit/Withdrawal/Fee/Dividend use `Amount` (>0); Dividend requires an instrument.
-  - Buy/Sell use `Quantity`, `Price`, `Commission`; `Amount` is stored as gross (qty*price).
+- **Account types:** `IKE | IKZE | OKI | Brokerage | Cash`, each with a `Currency`. Only IKE/IKZE/OKI are capped at **one per user** via a filtered unique index (`AccountTypes.IsCappedToOne`); Brokerage/Cash allow multiple.
+- **Instruments** are a shared catalog: any logged-in user can add, but only the creator (`CreatedByUserId`) or an Admin can edit/delete (else **403**); legacy rows without creator are admin-only. DTO has `canEdit`. Unique `(Symbol, Market)`; symbol/ISIN/currency upper-cased. Cannot delete an instrument used by transactions (409). `ProviderSymbol` (for quote lookups) defaults via `InstrumentService.DefaultProviderSymbol`: GPW -> `{symbol}.WA`, else unchanged; override for UCITS ETFs on other exchanges (e.g. `VWCE.DE`).
+- **Transactions:** `Deposit | Withdrawal | Buy | Sell | Dividend | Fee | Interest | Tax | TransferIn | TransferOut | Split`.
+  - Deposit/Withdrawal/Fee/Dividend/Interest/Tax/TransferIn/TransferOut use `Amount` (>0); Dividend requires an instrument.
+  - Buy/Sell use `Quantity`, `Price`, `Commission`; `Amount` is stored as gross (qty*price). `Split` uses `Quantity` as the split ratio (no cash effect; averages cost per unit accordingly).
   - Cost method: **weighted average**. Buy commission is added to cost basis; sell commission reduces realized P/L.
-  - Selling more than held (chronologically by date, then id) -> 409. Deleting a transaction that would make a later sell invalid -> 409. Positions are always **derived**, never stored.
-  - All amounts are currently treated as **PLN** (no FX yet).
+  - Selling more than held (chronologically by date, then id) -> 409. Deleting **or editing** (`PUT`) a transaction that would make a later sell invalid -> 409. Positions are always **derived**, never stored.
+  - Each transaction has `Currency` (defaults to its account's currency) and `FxRate` (defaults to 1) but these are **not yet applied** to any math — all amounts remain face value (Phase 3 will add real NBP-based conversion).
+  - `GET .../transactions` is paginated and filterable (`page`, `pageSize`, `type`, `instrumentId`, `from`, `to`) and returns `{ items, total, page, pageSize }`.
+- **Valuation (`ValuationService`):** per-account and whole-portfolio market value, unrealized P/L, allocation (by asset class/currency/region) and XIRR, using `IQuoteProvider` + `Instrument.ProviderSymbol`. If any held position lacks a quote, the aggregate `MarketValue`/`UnrealizedPnl` is `null` rather than a partial sum. XIRR is money-weighted (Newton-Raphson + bisection fallback) over external flows (Deposit/TransferIn/Withdrawal/TransferOut) to today's cash+market value; true time-weighted return needs persisted snapshots (Phase 3).
 - **API style:** minimal APIs grouped under `/api/...`, `RequireAuthorization()` on private groups, validation via `Results.ValidationProblem` (400), conflicts via `Results.Conflict(new { error })`. Frontend `api.ts` surfaces `error` / validation messages.
 - **Frontend style:** function components + hooks, TanStack Query for server state (invalidate query keys after mutations), no global state library, plain CSS classes. Keep API types in `api.ts` in sync with DTOs.
 - **Auth:** password min 10 chars with upper, lower and digit; lockout 5 failures/15 min; JWT 24 h (`Jwt:ExpiryMinutes`, no refresh tokens yet) carrying role claims; key in `Jwt:Key` (dev default in appsettings.json — override via `Jwt__Key` env outside local use). Roles `User`/`Admin`: the first registered user is Admin (existing DBs: oldest user is promoted at startup). `/api/auth/*` is rate limited per IP (`RateLimiting:AuthPermitPerMinute`, default 10).
@@ -92,8 +94,10 @@ Services get the current user through `ICurrentUser`, never from `HttpContext`.
 | GET `/api/market/history/{symbol}?range=1m\|6m\|1y\|5y\|max` | no | only known default symbols (not an open proxy) |
 | GET/POST `/api/accounts`, GET/PUT/DELETE `/api/accounts/{id}` | yes | |
 | GET/POST `/api/instruments`, PUT/DELETE `/api/instruments/{id}` | yes | `?q=` search, `?type=` filter |
-| GET/POST `/api/accounts/{id}/transactions`, DELETE `.../transactions/{txId}` | yes | |
-| GET `/api/accounts/{id}/summary` | yes | cash, deposits, withdrawals, dividends, fees, realized P/L, positions |
+| GET/POST/PUT `/api/accounts/{id}/transactions(/{txId})`, DELETE `.../transactions/{txId}` | yes | GET paginated/filterable: `?page=&pageSize=&type=&instrumentId=&from=&to=` -> `{items,total,page,pageSize}` |
+| GET `/api/accounts/{id}/summary` | yes | cash, deposits, withdrawals, dividends, fees, interest, tax, transfers, realized P/L, positions |
+| GET `/api/accounts/{id}/valuation` | yes | per-account market value, unrealized P/L, allocation, XIRR, positions with live quotes |
+| GET `/api/dashboard` | yes | totals + per-account valuation, allocation (asset class/currency/region), XIRR, top movers |
 | GET/PUT `/api/profile` | yes | base currency, locale, tax scale, gross salary (encrypted at rest) |
 | GET `/api/admin/audit-log?take=` | Admin | latest audit entries |
 
@@ -110,21 +114,22 @@ Done:
 - [x] EF Core migrations with baseline for legacy DBs
 - [x] Phase 1: roles (first user Admin), AES-256-GCM encryptor + `[Encrypted]`, audit log, auth rate limiting + password policy + lockout, user profile/settings, instrument edit restrictions
 - [x] Phase 0: Domain/Application/Infrastructure split, Serilog, ProblemDetails, IClock/ICurrentUser, Tailwind v4 sidebar layout, Vitest
+- [x] Phase 2: Brokerage/Cash account types, account currency, transaction currency+FxRate (stored, not yet applied), new tx types (Interest/Tax/TransferIn/TransferOut/Split), editable transactions (PUT) with oversell re-validation, paginated/filterable transaction list, `Instrument.ProviderSymbol`, `ValuationService` (market value, unrealized P/L, allocation, XIRR) + `/api/dashboard`, web Dashboard page
 
 ## 8. Roadmap (suggested order)
 See [docs/PLAN.md](docs/PLAN.md) for the authoritative phased plan; the list below is the original short roadmap.
-1. **Dashboard / valuation:** current value and unrealized P/L per position/account using quotes for held instruments (not just the default list); allocation chart; total across accounts. Needs a mapping from `Instrument` -> provider symbol (add `ProviderSymbol` column + migration, or derive from market suffix: GPW `.WA`, US none).
-2. **FX:** NBP API rates (`api.nbp.pl`), per-transaction `FxRate`/currency, PLN base valuation of USD/EUR instruments.
-3. **Yearly limits:** IKE/IKZE annual deposit limits as editable config per year (limits change yearly; do not hardcode), progress bars, warnings on deposit. OKI rules as config (final legal details unverified; check closer to 2027).
-4. **Polish treasury bonds:** series (EDO, COI, ROR, DOR, TOS...), purchase date, first-year rate, margin/inflation indexation, early-redemption fee, current value, maturity/coupon calendar.
-5. **GEM guide for OKI:** monthly 12-month momentum of US equities vs ex-US equities vs bonds/T-bills (configurable tickers, UCITS equivalents available in Poland), current signal, rebalance suggestion vs holdings, signal history, disclaimer.
-6. **Quality:** edit transactions (PUT), CSV import/export, account balance history snapshots + portfolio value chart, XIRR, pagination, frontend tests (Vitest), better error/loading states, i18n (PL/EN), responsive/PWA, Serilog logging, rate limiting.
-7. **Quote provider hardening:** background refresh + persistent price cache; alternate providers (Stooq, Twelve Data) behind `IQuoteProvider`; handle provider outages gracefully.
-8. **Deployment (only when asked):** multi-stage Dockerfile (API serves built SPA from `web/dist`), Caddy for HTTPS, SQLite on a persistent volume + nightly backup, GitHub Actions CI/CD, strong `Jwt__Key` from env, CORS locked down.
+1. **FX:** NBP API rates (`api.nbp.pl`), apply per-transaction `FxRate`/currency to cash/P&L/valuation math for PLN base valuation of USD/EUR instruments (fields already exist, not yet applied).
+2. **Yearly limits:** IKE/IKZE annual deposit limits as editable config per year (limits change yearly; do not hardcode), progress bars, warnings on deposit. OKI rules as config (final legal details unverified; check closer to 2027).
+3. **Polish treasury bonds:** series (EDO, COI, ROR, DOR, TOS...), purchase date, first-year rate, margin/inflation indexation, early-redemption fee, current value, maturity/coupon calendar.
+4. **GEM guide for OKI:** monthly 12-month momentum of US equities vs ex-US equities vs bonds/T-bills (configurable tickers, UCITS equivalents available in Poland), current signal, rebalance suggestion vs holdings, signal history, disclaimer.
+5. **Quality:** CSV import/export, persisted price/account-balance snapshots + portfolio value chart, true time-weighted return (TWR), i18n (PL/EN), responsive/PWA.
+6. **Quote provider hardening:** background refresh + persistent price cache; alternate providers (Stooq, Twelve Data) behind `IQuoteProvider`; handle provider outages gracefully.
+7. **Deployment (only when asked):** multi-stage Dockerfile (API serves built SPA from `web/dist`), Caddy for HTTPS, SQLite on a persistent volume + nightly backup, GitHub Actions CI/CD, strong `Jwt__Key` from env, CORS locked down.
 
 ## 9. Known limitations / decisions
 - Yahoo endpoint is unofficial and may rate-limit or change; quotes are delayed and cached 1 min.
-- No FX: all monetary values assumed PLN.
+- No FX applied yet: `Currency`/`FxRate` fields exist on accounts/transactions but all cash/P&L/valuation math is face value across currencies (mixed-currency totals become `null` rather than silently summed).
+- XIRR is money-weighted (external flows to today's value), not a true time-weighted return; TWR needs persisted daily snapshots (planned).
 - Instrument catalog is shared; edits restricted to creator/Admin.
 - Role claims live in the JWT until it expires (24 h); a demoted admin keeps access until then. No refresh tokens.
 - Rate limiting is per remote IP; behind a reverse proxy configure forwarded headers first.
