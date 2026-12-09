@@ -14,7 +14,7 @@ Update this table when a phase starts/finishes (`todo` → `in progress` → `do
 | Phase | Title                                              | Depends on | Status |
 | ----- | -------------------------------------------------- | ---------- | ------ |
 | 0     | Architecture & tooling foundation                  | –          | done   |
-| 1     | Foundation & security                              | 0          | todo   |
+| 1     | Foundation & security                              | 0          | done   |
 | 2     | Portfolio management                               | 1          | todo   |
 | 3     | Market data & FX                                   | 2          | todo   |
 | 4     | XTB import                                         | 3          | todo   |
@@ -51,6 +51,13 @@ Starter prompt for a new session (replace N):
 | DB          | SQLite → PostgreSQL                   | SQLite now; keep code provider-agnostic; Postgres at deployment phase                                                      |
 | AI          | v2                                    | High-level outline only (Phase 10)                                                                                         |
 | Phase order | Import (3) before Market data (4)     | **Swap**: persisted prices + FX are needed by valuation, import matching, snapshots and GEM                                |
+
+## Phase 1 decisions
+
+- Instrument edits: creator **or** Admin; legacy instruments (no creator) are Admin-only. Non-permitted edit -> 403.
+- First registered user is Admin; on existing DBs the oldest user is promoted at startup.
+- JWT lifetime shortened to 24 h (configurable); refresh tokens deferred. Password policy: 10+ chars, upper/lower/digit; lockout after 5 failures.
+- Encryption key: `Encryption:Key` base64(32 bytes), required everywhere (dev key only in appsettings.Development.json); ciphertext prefixed `v1:`.
 
 ## Target architecture
 

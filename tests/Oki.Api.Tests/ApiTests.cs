@@ -25,6 +25,7 @@ public class ApiFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
     {
         builder.UseSetting("ConnectionStrings:Default", $"Data Source={_db}");
+        builder.UseSetting("RateLimiting:AuthPermitPerMinute", "1000");
         builder.ConfigureServices(s =>
         {
             s.RemoveAll<Oki.Application.Quotes.IQuoteProvider>();
@@ -49,7 +50,7 @@ public class ApiFactory : WebApplicationFactory<Program>
         return c;
     }
 
-    public record AuthDto(string Token, string Email, string? DisplayName);
+    public record AuthDto(string Token, string Email, string? DisplayName, List<string> Roles);
 }
 
 public class ApiTests(ApiFactory f) : IClassFixture<ApiFactory>

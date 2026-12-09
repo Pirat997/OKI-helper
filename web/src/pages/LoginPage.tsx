@@ -29,7 +29,8 @@ export default function LoginPage() {
         <label>Name<input value={displayName} onChange={(e) => setDisplayName(e.target.value)} /></label>
       )}
       <label>Email<input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-      <label>Password<input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+      <label>Password<input type="password" required minLength={mode === 'register' ? 10 : undefined} value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+      {mode === 'register' && <p className="muted">At least 10 characters with upper and lower case letters and a digit.</p>}
       {error && <p className="error">{error}</p>}
       <button type="submit">{mode === 'login' ? 'Log in' : 'Register'}</button>
       <button type="button" className="link" onClick={() => setMode(mode === 'login' ? 'register' : 'login')}>

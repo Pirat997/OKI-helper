@@ -4,11 +4,15 @@ using Oki.Domain;
 namespace Oki.Application;
 
 public record InstrumentRequest(string Symbol, string Name, string? Isin, Market Market, InstrumentType Type, string Currency);
-public record InstrumentDto(int Id, string Symbol, string Name, string? Isin, Market Market, InstrumentType Type, string Currency);
+public record InstrumentDto(int Id, string Symbol, string Name, string? Isin, Market Market, InstrumentType Type, string Currency, bool CanEdit);
 
-public class InstrumentService(IAppDbContext db)
+public class InstrumentService(IAppDbContext db, ICurrentUser user)
 {
-    private static InstrumentDto ToDto(Instrument i) => new(i.Id, i.Symbol, i.Name, i.Isin, i.Market, i.Type, i.Currency);
+    // Shared catalog: anyone can add, but only the creator or an admin can change or delete an entry.
+    private bool CanEdit(Instrument i) => user.IsAdmin || (i.CreatedByUserId is not null && i.CreatedByUserId == user.UserIdOrNull);
+    private const string NotAllowed = "Only the creator of an instrument or an admin can change it.";
+
+    private InstrumentDto ToDto(Instrument i) => new(i.Id, i.Symbol, i.Name, i.Isin, i.Market, i.Type, i.Currency, CanEdit(i));
 
     private static Dictionary<string, string[]>? Validate(InstrumentRequest r)
     {
@@ -35,7 +39,7 @@ public class InstrumentService(IAppDbContext db)
         var symbol = r.Symbol.Trim().ToUpperInvariant();
         if (await db.Instruments.AnyAsync(i => i.Symbol == symbol && i.Market == r.Market))
             return Result<InstrumentDto>.Conflict($"{symbol} already exists on {r.Market}.");
-        var i = new Instrument { Symbol = symbol, Name = r.Name.Trim(), Isin = r.Isin?.Trim().ToUpperInvariant(), Market = r.Market, Type = r.Type, Currency = r.Currency.Trim().ToUpperInvariant() };
+        var i = new Instrument { Symbol = symbol, Name = r.Name.Trim(), Isin = r.Isin?.Trim().ToUpperInvariant(), Market = r.Market, Type = r.Type, Currency = r.Currency.Trim().ToUpperInvariant(), CreatedByUserId = user.UserId };
         db.Instruments.Add(i);
         await db.SaveChangesAsync();
         return Result<InstrumentDto>.Ok(ToDto(i));
@@ -45,6 +49,7 @@ public class InstrumentService(IAppDbContext db)
     {
         var i = await db.Instruments.FindAsync(id);
         if (i is null) return Result<InstrumentDto>.NotFound();
+        if (!CanEdit(i)) return Result<InstrumentDto>.Forbidden(NotAllowed);
         if (Validate(r) is { } err) return Result<InstrumentDto>.Invalid(err);
         var symbol = r.Symbol.Trim().ToUpperInvariant();
         if (await db.Instruments.AnyAsync(x => x.Id != id && x.Symbol == symbol && x.Market == r.Market))
@@ -59,6 +64,7 @@ public class InstrumentService(IAppDbContext db)
     {
         var i = await db.Instruments.FindAsync(id);
         if (i is null) return Result<None>.NotFound();
+        if (!CanEdit(i)) return Result<None>.Forbidden(NotAllowed);
         if (await db.Transactions.AnyAsync(t => t.InstrumentId == id))
             return Result<None>.Conflict("Instrument is used by transactions.");
         db.Instruments.Remove(i);

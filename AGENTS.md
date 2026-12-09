@@ -13,7 +13,7 @@ Personal, multi-user web app to manage Polish retirement/investment accounts: **
 ## 2. Stack
 | Layer | Tech |
 |---|---|
-| API | ASP.NET Core 10 minimal APIs, light Clean Architecture (`Oki.Domain` / `Oki.Application` / `Oki.Infrastructure` / `Oki.Api`), EF Core 10 + SQLite, ASP.NET Identity (core) + JWT bearer, Serilog (console + `logs/oki-.log`), ProblemDetails |
+| API | ASP.NET Core 10 minimal APIs, light Clean Architecture (`Oki.Domain` / `Oki.Application` / `Oki.Infrastructure` / `Oki.Api`), EF Core 10 + SQLite, ASP.NET Identity (core) + JWT bearer, Serilog (console + `logs/oki-.log`), ProblemDetails, roles (User/Admin), AES-256-GCM field encryption, audit log, rate limiting |
 | Web | React 19 + TypeScript, Vite 8, React Router 7, TanStack Query 5, Recharts, Tailwind v4 (utilities only, no preflight yet), Vitest (`web/`) |
 | Tests | xUnit: `tests/Oki.Domain.Tests` (pure calculators), `tests/Oki.Api.Tests` (`WebApplicationFactory`); Vitest in `web/` |
 | Market data | Yahoo Finance unofficial chart endpoint behind `IQuoteProvider` (delayed, free, may break) |
@@ -24,13 +24,14 @@ Environment: Windows, PowerShell. .NET SDK 10, Node 22.
 ```powershell
 dotnet run --project src\Oki.Api      # API  http://localhost:5241 (creates/migrates src\Oki.Api\oki.db)
 cd web; npm install; npm run dev      # Web  http://localhost:5173 (Vite proxies /api -> :5241)
-dotnet test                           # 14+ tests, use temp SQLite DBs and a fake quote provider
+dotnet test                           # 30+ tests, use temp SQLite DBs and a fake quote provider
 cd web; npm run build                 # tsc + vite build (delete web\dist afterwards; it is git-ignored)
 dotnet tool restore
 dotnet dotnet-ef migrations add <Name> --project src/Oki.Infrastructure --startup-project src/Oki.Api -o Persistence/Migrations   # after changing entities
 cd web; npm test                        # Vitest + Testing Library
 ```
 Gotchas:
+- `Encryption:Key` (base64 of 32 random bytes, env `Encryption__Key`) is required: startup fails without it. Only `appsettings.Development.json` ships a dev key. Losing/changing the key makes encrypted columns (e.g. `UserProfile.GrossSalary`) unreadable.
 - Stop the running API before `dotnet test`/build (locked `Oki.Api.exe`).
 - Never delete `oki.db` to "fix" things: it holds real user data. A JWT for a deleted user is rejected with 401.
 - Don't use `Stop-Process -Name`; kill by PID.
@@ -38,23 +39,27 @@ Gotchas:
 
 ## 4. Repository layout
 ```
-src/Oki.Domain/             Entities + enums, Portfolio/PortfolioCalculator (pure logic). No dependencies.
-src/Oki.Application/        Ports (IAppDbContext, IClock, ICurrentUser, IQuoteProvider + Quote/PricePoint), Result<T>,
-                            services: AccountService, InstrumentService, TransactionService, MarketService (default market list)
-src/Oki.Infrastructure/     Persistence/ (AppDbContext, AppUser, DbInitializer, Migrations/), Quotes/YahooQuoteProvider
+src/Oki.Domain/             Entities + enums (incl. UserProfile, AuditLog, `[Encrypted]` attribute, Roles), Portfolio/PortfolioCalculator (pure logic). No dependencies.
+src/Oki.Application/        Ports (IAppDbContext, IClock, ICurrentUser, IEncryptor, IAuditLog, IQuoteProvider + Quote/PricePoint), Result<T>,
+                            services: AccountService, InstrumentService, TransactionService, MarketService (default market list),
+                            ProfileService, AuditService
+src/Oki.Infrastructure/     Persistence/ (AppDbContext incl. [Encrypted] value converters, AppUser, DbInitializer, IdentitySeeder, AuditInterceptor,
+                            AuditLogService, Migrations/), Security/AesGcmEncryptor, Quotes/YahooQuoteProvider
                             (cache: quote 1 min, history 10 min), SystemClock, DependencyInjection.AddInfrastructure
 src/Oki.Api/                Composition root + HTTP only
   Program.cs                DI, Serilog, ProblemDetails/exception handler, auth (JWT), migrations on startup, endpoint mapping
   CurrentUser.cs            ICurrentUser from the JWT NameIdentifier claim
   Endpoints/                Thin endpoints calling Application services; ResultExtensions maps Result<T> -> HTTP
-                            (Invalid 400, NotFound 404, Conflict 409 {error}, Unavailable 502); AuthEndpoints (Identity/JWT) lives here
+                            (Invalid 400, NotFound 404, Conflict 409 {error}, Forbidden 403 {error}, Unavailable 502); AuthEndpoints (Identity/JWT) lives here;
+                            ProfileEndpoints, AdminEndpoints (Admin role only)
 tests/Oki.Domain.Tests/     PortfolioCalculatorTests
-tests/Oki.Api.Tests/        ApiTests.cs (auth, accounts, instruments, market, error handling), TransactionTests.cs (API)
+tests/Oki.Api.Tests/        ApiTests.cs (auth, accounts, instruments, market, error handling), TransactionTests.cs (API),
+                            SecurityTests.cs (encryptor, roles, audit, profile, lockout, rate limit, startup)
 web/src/
   api.ts                    Typed fetch client, auth token in localStorage ("oki.auth"), 401 -> /login
   App.tsx                   Routes (public vs authenticated)
   Layout.tsx                Sidebar layout (Tailwind utilities); Layout.test.tsx = Vitest + Testing Library example
-  pages/                    HomePage, StockPage, LoginPage, AccountsPage, AccountDetailPage, InstrumentsPage
+  pages/                    HomePage, StockPage, LoginPage, AccountsPage, AccountDetailPage, InstrumentsPage, SettingsPage
   style.css                 Tailwind v4 theme tokens (dark) + legacy global stylesheet (migrate to utilities gradually)
 ```
 Dependency rule: Api -> Infrastructure -> Application -> Domain. Domain/Application never reference Identity or ASP.NET.
@@ -63,7 +68,7 @@ Services get the current user through `ICurrentUser`, never from `HttpContext`.
 ## 5. Domain rules & conventions
 - **Ownership:** every account belongs to one user; all account/transaction queries filter by the JWT `NameIdentifier`. Non-owned resources return **404**, not 403.
 - **One account per type per user** (IKE, IKZE, OKI): unique index `(UserId, Type)`; duplicate -> 409.
-- **Instruments** are a shared catalog (any logged-in user can edit). Unique `(Symbol, Market)`; symbol/ISIN/currency upper-cased. Cannot delete an instrument used by transactions (409).
+- **Instruments** are a shared catalog: any logged-in user can add, but only the creator (`CreatedByUserId`) or an Admin can edit/delete (else **403**); legacy rows without creator are admin-only. DTO has `canEdit`. Unique `(Symbol, Market)`; symbol/ISIN/currency upper-cased. Cannot delete an instrument used by transactions (409).
 - **Transactions:** `Deposit | Withdrawal | Buy | Sell | Dividend | Fee`.
   - Deposit/Withdrawal/Fee/Dividend use `Amount` (>0); Dividend requires an instrument.
   - Buy/Sell use `Quantity`, `Price`, `Commission`; `Amount` is stored as gross (qty*price).
@@ -72,7 +77,9 @@ Services get the current user through `ICurrentUser`, never from `HttpContext`.
   - All amounts are currently treated as **PLN** (no FX yet).
 - **API style:** minimal APIs grouped under `/api/...`, `RequireAuthorization()` on private groups, validation via `Results.ValidationProblem` (400), conflicts via `Results.Conflict(new { error })`. Frontend `api.ts` surfaces `error` / validation messages.
 - **Frontend style:** function components + hooks, TanStack Query for server state (invalidate query keys after mutations), no global state library, plain CSS classes. Keep API types in `api.ts` in sync with DTOs.
-- **Auth:** password min 8 chars; JWT 7 days; key in `Jwt:Key` (dev default in appsettings.json — override via `Jwt__Key` env outside local use).
+- **Auth:** password min 10 chars with upper, lower and digit; lockout 5 failures/15 min; JWT 24 h (`Jwt:ExpiryMinutes`, no refresh tokens yet) carrying role claims; key in `Jwt:Key` (dev default in appsettings.json — override via `Jwt__Key` env outside local use). Roles `User`/`Admin`: the first registered user is Admin (existing DBs: oldest user is promoted at startup). `/api/auth/*` is rate limited per IP (`RateLimiting:AuthPermitPerMinute`, default 10).
+- **Encryption:** mark a property `[Encrypted]` (string/decimal) to store it AES-256-GCM encrypted (`v1:` key-version prefix). Never filter/aggregate encrypted columns in SQL.
+- **Audit:** `AuditInterceptor` logs Added/Modified/Deleted domain entities (names/keys only, never values); auth events (Register, Login, LoginFailed, LoginBlocked) go through `IAuditLog`. Read via GET `/api/admin/audit-log` (Admin).
 - **Migrations are mandatory** for any entity change; startup applies them automatically.
 - **Tests:** add/extend tests with every feature. Use `ApiFactory` (temp DB, fake `IQuoteProvider`); never hit the network in tests.
 - Comment only non-obvious code. Make surgical changes; don't refactor unrelated code.
@@ -87,6 +94,8 @@ Services get the current user through `ICurrentUser`, never from `HttpContext`.
 | GET/POST `/api/instruments`, PUT/DELETE `/api/instruments/{id}` | yes | `?q=` search, `?type=` filter |
 | GET/POST `/api/accounts/{id}/transactions`, DELETE `.../transactions/{txId}` | yes | |
 | GET `/api/accounts/{id}/summary` | yes | cash, deposits, withdrawals, dividends, fees, realized P/L, positions |
+| GET/PUT `/api/profile` | yes | base currency, locale, tax scale, gross salary (encrypted at rest) |
+| GET `/api/admin/audit-log?take=` | Admin | latest audit entries |
 
 Default market list lives in `Endpoints/MarketEndpoints.cs` (`Defaults`, with Yahoo symbols like `PKN.WA`, `VWCE.DE`).
 
@@ -99,6 +108,7 @@ Done:
 - [x] Public home page with live-ish quotes (GPW, US stocks, popular ETFs) and per-symbol price history chart
 - [x] Transactions + positions + average cost + account summary page
 - [x] EF Core migrations with baseline for legacy DBs
+- [x] Phase 1: roles (first user Admin), AES-256-GCM encryptor + `[Encrypted]`, audit log, auth rate limiting + password policy + lockout, user profile/settings, instrument edit restrictions
 - [x] Phase 0: Domain/Application/Infrastructure split, Serilog, ProblemDetails, IClock/ICurrentUser, Tailwind v4 sidebar layout, Vitest
 
 ## 8. Roadmap (suggested order)
@@ -115,7 +125,9 @@ See [docs/PLAN.md](docs/PLAN.md) for the authoritative phased plan; the list bel
 ## 9. Known limitations / decisions
 - Yahoo endpoint is unofficial and may rate-limit or change; quotes are delayed and cached 1 min.
 - No FX: all monetary values assumed PLN.
-- Instrument catalog is shared and editable by every user (acceptable for personal use; restrict before opening to the public).
+- Instrument catalog is shared; edits restricted to creator/Admin.
+- Role claims live in the JWT until it expires (24 h); a demoted admin keeps access until then. No refresh tokens.
+- Rate limiting is per remote IP; behind a reverse proxy configure forwarded headers first.
 - JWT stored in `localStorage` (simple; revisit if exposed publicly).
 - Single SQLite file; fine for personal use.
 - Migration snapshot entity names were renamed in Phase 0 (`Oki.Domain.*`, `Oki.Infrastructure.Persistence.AppUser`); migration IDs are unchanged. Tailwind preflight is not enabled yet, so legacy CSS and utilities coexist.

@@ -1,13 +1,16 @@
 using System.Text;
+using System.Threading.RateLimiting;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.AspNetCore.RateLimiting;
 using Oki.Api;
 using Oki.Api.Endpoints;
 using Oki.Application;
 using Oki.Application.Quotes;
+using Oki.Domain;
 using Oki.Infrastructure;
 using Oki.Infrastructure.Persistence;
 using Oki.Infrastructure.Quotes;
@@ -21,21 +24,29 @@ builder.Host.UseSerilog((ctx, services, cfg) => cfg
     .WriteTo.Console()
     .WriteTo.File("logs/oki-.log", rollingInterval: RollingInterval.Day, retainedFileCountLimit: 14));
 
-builder.Services.AddInfrastructure(builder.Configuration.GetConnectionString("Default"));
+// Fails fast when Encryption:Key is missing; only appsettings.Development.json ships a dev key.
+builder.Services.AddInfrastructure(builder.Configuration.GetConnectionString("Default"), builder.Configuration["Encryption:Key"]);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUser, CurrentUser>();
 builder.Services.AddScoped<AccountService>();
 builder.Services.AddScoped<InstrumentService>();
 builder.Services.AddScoped<TransactionService>();
 builder.Services.AddScoped<MarketService>();
+builder.Services.AddScoped<ProfileService>();
+builder.Services.AddScoped<AuditService>();
 builder.Services.AddProblemDetails();
 
 builder.Services.AddIdentityCore<AppUser>(o =>
 {
     o.User.RequireUniqueEmail = true;
-    o.Password.RequiredLength = 8;
+    o.Password.RequiredLength = 10;
+    o.Password.RequireDigit = true;
+    o.Password.RequireLowercase = true;
+    o.Password.RequireUppercase = true;
     o.Password.RequireNonAlphanumeric = false;
-}).AddEntityFrameworkStores<AppDbContext>();
+    o.Lockout.MaxFailedAccessAttempts = 5;
+    o.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
+}).AddRoles<IdentityRole>().AddEntityFrameworkStores<AppDbContext>();
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(o =>
@@ -59,7 +70,20 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"]!)),
         };
     });
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorizationBuilder().AddPolicy(Roles.Admin, p => p.RequireRole(Roles.Admin));
+
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    // Per client IP. Behind a reverse proxy, configure forwarded headers first so this sees the real IP.
+    o.AddPolicy("auth", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = builder.Configuration.GetValue("RateLimiting:AuthPermitPerMinute", 10),
+            Window = TimeSpan.FromMinutes(1),
+        }));
+});
 
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddOpenApi();
@@ -73,7 +97,10 @@ builder.Services.AddHttpClient<IQuoteProvider, YahooQuoteProvider>(c =>
 var app = builder.Build();
 
 using (var scope = app.Services.CreateScope())
+{
     await scope.ServiceProvider.GetRequiredService<AppDbContext>().MigrateWithBaselineAsync();
+    await IdentitySeeder.SeedAsync(scope.ServiceProvider);
+}
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
@@ -81,6 +108,7 @@ app.UseExceptionHandler();
 app.UseStatusCodePages();
 if (app.Environment.IsDevelopment()) app.MapOpenApi();
 
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -89,6 +117,8 @@ app.MapAccounts();
 app.MapInstruments();
 app.MapTransactions();
 app.MapMarket();
+app.MapProfile();
+app.MapAdmin();
 
 app.Run();
 

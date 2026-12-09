@@ -24,6 +24,8 @@ public class Instrument
     public Market Market { get; set; }
     public InstrumentType Type { get; set; }
     public string Currency { get; set; } = "PLN";
+    // Null for instruments created before ownership tracking existed (admin-only to edit).
+    public string? CreatedByUserId { get; set; }
 }
 
 public class Transaction
@@ -41,3 +43,38 @@ public class Transaction
     public string? Note { get; set; }
 }
 
+
+public enum TaxScale { Progressive, Linear }
+
+// Marks a property whose value is encrypted at rest (AES-256-GCM value converter in Infrastructure).
+// Encrypted columns can't be filtered or aggregated in SQL.
+[AttributeUsage(AttributeTargets.Property)]
+public sealed class EncryptedAttribute : Attribute;
+
+public class UserProfile
+{
+    public int Id { get; set; }
+    public string UserId { get; set; } = "";
+    public string BaseCurrency { get; set; } = "PLN";
+    public string Locale { get; set; } = "pl";
+    public TaxScale TaxScale { get; set; } = TaxScale.Progressive;
+    [Encrypted] public decimal? GrossSalary { get; set; }
+}
+
+public class AuditLog
+{
+    public int Id { get; set; }
+    public DateTimeOffset At { get; set; }
+    public string? UserId { get; set; }
+    public string Action { get; set; } = "";
+    public string? EntityType { get; set; }
+    public string? EntityId { get; set; }
+    // Never contains sensitive values: only property names for updates or short event notes.
+    public string? Details { get; set; }
+}
+
+public static class Roles
+{
+    public const string User = "User";
+    public const string Admin = "Admin";
+}

@@ -1,15 +1,20 @@
+using System.Globalization;
+using System.Reflection;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Oki.Application;
 using Oki.Domain;
 
 namespace Oki.Infrastructure.Persistence;
 
-public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbContext<AppUser>(options), IAppDbContext
+public class AppDbContext(DbContextOptions<AppDbContext> options, IEncryptor encryptor) : IdentityDbContext<AppUser>(options), IAppDbContext
 {
     public DbSet<InvestmentAccount> Accounts => Set<InvestmentAccount>();
     public DbSet<Instrument> Instruments => Set<Instrument>();
     public DbSet<Transaction> Transactions => Set<Transaction>();
+    public DbSet<UserProfile> Profiles => Set<UserProfile>();
+    public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -37,6 +42,41 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
             e.Property(x => x.Currency).HasMaxLength(3);
             e.HasIndex(x => new { x.Symbol, x.Market }).IsUnique();
         });
+        b.Entity<UserProfile>(e =>
+        {
+            e.Property(x => x.TaxScale).HasConversion<string>();
+            e.Property(x => x.BaseCurrency).HasMaxLength(3);
+            e.Property(x => x.Locale).HasMaxLength(10);
+            e.HasIndex(x => x.UserId).IsUnique();
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<AuditLog>(e =>
+        {
+            e.Property(x => x.Action).HasMaxLength(50);
+            e.Property(x => x.EntityType).HasMaxLength(50);
+            e.Property(x => x.EntityId).HasMaxLength(50);
+            e.Property(x => x.Details).HasMaxLength(500);
+            e.HasIndex(x => x.UserId);
+        });
+
+        ApplyEncryption(b);
+    }
+
+    // The model (and so these converters) is cached per process: the encryptor must be a singleton with a fixed key.
+    private void ApplyEncryption(ModelBuilder b)
+    {
+        foreach (var prop in b.Model.GetEntityTypes().SelectMany(t => t.GetProperties())
+                     .Where(p => p.PropertyInfo?.GetCustomAttribute<EncryptedAttribute>() is not null).ToList())
+        {
+            var type = Nullable.GetUnderlyingType(prop.ClrType) ?? prop.ClrType;
+            if (type == typeof(string))
+                prop.SetValueConverter(new ValueConverter<string, string>(v => encryptor.Encrypt(v), v => encryptor.Decrypt(v)));
+            else if (type == typeof(decimal))
+                prop.SetValueConverter(new ValueConverter<decimal, string>(
+                    v => encryptor.Encrypt(v.ToString(CultureInfo.InvariantCulture)),
+                    v => decimal.Parse(encryptor.Decrypt(v), CultureInfo.InvariantCulture)));
+            else throw new NotSupportedException($"[Encrypted] is not supported on {prop.ClrType.Name}.");
+        }
     }
 }
 

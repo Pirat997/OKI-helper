@@ -8,6 +8,8 @@ public interface IAppDbContext
     DbSet<InvestmentAccount> Accounts { get; }
     DbSet<Instrument> Instruments { get; }
     DbSet<Transaction> Transactions { get; }
+    DbSet<UserProfile> Profiles { get; }
+    DbSet<AuditLog> AuditLogs { get; }
     Task<int> SaveChangesAsync(CancellationToken ct = default);
 }
 
@@ -21,4 +23,17 @@ public interface ICurrentUser
 {
     // Throws when there is no authenticated user; only use behind RequireAuthorization().
     string UserId { get; }
+    string? UserIdOrNull { get; }
+    bool IsAdmin { get; }
+}
+
+public interface IEncryptor
+{
+    string Encrypt(string plaintext);
+    string Decrypt(string ciphertext);
+}
+
+public interface IAuditLog
+{
+    Task LogAsync(string action, string? userId, string? details = null);
 }

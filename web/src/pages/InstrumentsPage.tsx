@@ -16,7 +16,8 @@ export default function InstrumentsPage() {
   })
   const remove = useMutation({
     mutationFn: api.deleteInstrument,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['instruments'] }),
+    onSuccess: () => { setError(''); qc.invalidateQueries({ queryKey: ['instruments'] }) },
+    onError: (e: Error) => setError(e.message),
   })
 
   const submit = (e: FormEvent) => {
@@ -35,13 +36,15 @@ export default function InstrumentsPage() {
             {data.map((i) => (
               <tr key={i.id}>
                 <td>{i.symbol}</td><td>{i.name}</td><td>{i.isin}</td><td>{i.market}</td><td>{i.type}</td><td>{i.currency}</td>
-                <td><button onClick={() => confirm(`Delete ${i.symbol}?`) && remove.mutate(i.id)}>Delete</button></td>
+                <td>{i.canEdit && <button onClick={() => confirm(`Delete ${i.symbol}?`) && remove.mutate(i.id)}>Delete</button>}</td>
               </tr>
             ))}
             {data.length === 0 && <tr><td colSpan={7}>No instruments.</td></tr>}
           </tbody>
         </table>
       )}
+      {error && <p className="error">{error}</p>}
+      <p className="muted">Only the creator of an instrument or an admin can delete it.</p>
       <form className="card" onSubmit={submit}>
         <h3>Add instrument</h3>
         <label>Symbol<input required value={form.symbol} onChange={(e) => setForm({ ...form, symbol: e.target.value })} /></label>

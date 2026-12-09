@@ -32,6 +32,7 @@ describe('Layout', () => {
     renderLayout('/')
     expect(screen.getByRole('link', { name: 'Accounts' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Instruments' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Settings' })).toBeInTheDocument()
     expect(screen.getByText('Ann')).toBeInTheDocument()
   })
 

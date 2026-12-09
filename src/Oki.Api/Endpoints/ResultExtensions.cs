@@ -10,6 +10,7 @@ public static class ResultExtensions
         ResultKind.NotFound => Results.NotFound(),
         ResultKind.Invalid => Results.ValidationProblem(r.Errors!),
         ResultKind.Conflict => Results.Conflict(new { error = r.Error }),
+        ResultKind.Forbidden => Results.Json(new { error = r.Error }, statusCode: StatusCodes.Status403Forbidden),
         ResultKind.Unavailable => Results.StatusCode(StatusCodes.Status502BadGateway),
         _ => throw new InvalidOperationException(),
     };
