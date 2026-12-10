@@ -18,6 +18,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, IEncryptor enc
     public DbSet<PriceBar> PriceBars => Set<PriceBar>();
     public DbSet<FxRate> FxRates => Set<FxRate>();
     public DbSet<PortfolioSnapshot> PortfolioSnapshots => Set<PortfolioSnapshot>();
+    public DbSet<WatchlistItem> WatchlistItems => Set<WatchlistItem>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -83,6 +84,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, IEncryptor enc
             e.Property(x => x.Currency).HasMaxLength(3);
             e.HasIndex(x => new { x.AccountId, x.Date }).IsUnique();
             e.HasOne<InvestmentAccount>().WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<WatchlistItem>(e =>
+        {
+            e.Property(x => x.UserId).HasMaxLength(450);
+            e.HasIndex(x => new { x.UserId, x.InstrumentId }).IsUnique();
+            e.HasOne<Instrument>().WithMany().HasForeignKey(x => x.InstrumentId).OnDelete(DeleteBehavior.Cascade);
         });
 
         ApplyEncryption(b);

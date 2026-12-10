@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import InstrumentPicker from '../InstrumentPicker'
 import { api, type TransactionType } from '../api'
 
 const TYPES: TransactionType[] = ['Deposit', 'Withdrawal', 'Buy', 'Sell', 'Dividend', 'Fee', 'Interest', 'Tax', 'TransferIn', 'TransferOut', 'Split']
@@ -9,7 +10,7 @@ const fmt = (n: number, d = 2) => n.toLocaleString('pl-PL', { minimumFractionDig
 const today = () => new Date().toISOString().slice(0, 10)
 const PAGE_SIZE = 20
 
-const emptyForm = { type: 'Deposit' as TransactionType, date: today(), instrumentId: '', quantity: '', price: '', commission: '', amount: '', note: '' }
+const emptyForm = { type: 'Deposit' as TransactionType, date: today(), instrumentId: '', instrumentLabel: '', quantity: '', price: '', commission: '', amount: '', note: '' }
 
 export default function AccountDetailPage() {
   const id = Number(useParams().id)
@@ -28,7 +29,6 @@ export default function AccountDetailPage() {
     qc.invalidateQueries({ queryKey: ['snapshots', id] })
     qc.invalidateQueries({ queryKey: ['valuation', id] })
   } })
-  const { data: instruments = [] } = useQuery({ queryKey: ['instruments', ''], queryFn: () => api.instruments('') })
 
   const [page, setPage] = useState(1)
   const [typeFilter, setTypeFilter] = useState<TransactionType | ''>('')
@@ -79,7 +79,7 @@ export default function AccountDetailPage() {
   const startEdit = (t: typeof txs[number]) => {
     setEditingId(t.id)
     setForm({
-      type: t.type, date: t.date, instrumentId: t.instrumentId ? String(t.instrumentId) : '',
+      type: t.type, date: t.date, instrumentId: t.instrumentId ? String(t.instrumentId) : '', instrumentLabel: t.symbol ?? '',
       quantity: t.quantity != null ? String(t.quantity) : '', price: t.price != null ? String(t.price) : '',
       commission: t.commission ? String(t.commission) : '', amount: t.amount ? String(t.amount) : '', note: t.note ?? '',
     })
@@ -162,12 +162,10 @@ export default function AccountDetailPage() {
         </label>
         <label>Date<input type="date" required value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></label>
         {needsInstrument && (
-          <label>Instrument
-            <select required value={form.instrumentId} onChange={(e) => setForm({ ...form, instrumentId: e.target.value })}>
-              <option value="">Select…</option>
-              {instruments.map((i) => <option key={i.id} value={i.id}>{i.symbol} — {i.name}</option>)}
-            </select>
-          </label>
+          <div className="grid gap-1 text-sm">
+            Instrument
+            <InstrumentPicker value={form.instrumentId} label={form.instrumentLabel} onChange={(id, label) => setForm({ ...form, instrumentId: id, instrumentLabel: label })} />
+          </div>
         )}
         {isTrade ? (
           <>

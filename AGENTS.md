@@ -59,7 +59,8 @@ web/src/
   api.ts                    Typed fetch client, auth token in localStorage ("oki.auth"), 401 -> /login
   App.tsx                   Routes (public vs authenticated)
   Layout.tsx                Sidebar layout (Tailwind utilities); Layout.test.tsx = Vitest + Testing Library example
-  pages/                    HomePage, StockPage, LoginPage, DashboardPage, AccountsPage, AccountDetailPage, InstrumentsPage, SettingsPage
+  pages/                    HomePage, StockPage, LoginPage, DashboardPage, AccountsPage, AccountDetailPage, WatchlistPage, SettingsPage
+  InstrumentPicker.tsx      Searchable instrument combobox (filter/sort, scrollable) used by the transaction form and the Watchlist page
   style.css                 Tailwind v4 theme tokens (dark) + legacy global stylesheet (migrate to utilities gradually)
 ```
 Dependency rule: Api -> Infrastructure -> Application -> Domain. Domain/Application never reference Identity or ASP.NET.
@@ -94,6 +95,9 @@ Services get the current user through `ICurrentUser`, never from `HttpContext`.
 | GET `/api/market/history/{symbol}?range=1m\|6m\|1y\|5y\|max` | no | only known default symbols (not an open proxy) |
 | GET/POST `/api/accounts`, GET/PUT/DELETE `/api/accounts/{id}` | yes | |
 | GET/POST `/api/instruments`, PUT/DELETE `/api/instruments/{id}` | yes | `?q=` search, `?type=` filter |
+| GET `/api/instruments/search?q=` | yes | catalog (watchlist first) + Yahoo symbol search hits not yet in the catalog (`instrumentId` null) |
+| POST `/api/instruments/import` | yes | import an external hit into the catalog (idempotent by provider symbol; currency from a live quote), optional `watch` |
+| GET `/api/watchlist`, POST/DELETE `/api/watchlist/{instrumentId}` | yes | per-user watchlist with live prices |
 | GET/POST/PUT `/api/accounts/{id}/transactions(/{txId})`, DELETE `.../transactions/{txId}` | yes | GET paginated/filterable: `?page=&pageSize=&type=&instrumentId=&from=&to=` -> `{items,total,page,pageSize}` |
 | GET `/api/accounts/{id}/summary` | yes | cash, deposits, withdrawals, dividends, fees, interest, tax, transfers, realized P/L, positions |
 | GET `/api/accounts/{id}/valuation` | yes | per-account market value, unrealized P/L, allocation, XIRR, positions with live quotes |
@@ -117,6 +121,7 @@ Done:
 - [x] Phase 1: roles (first user Admin), AES-256-GCM encryptor + `[Encrypted]`, audit log, auth rate limiting + password policy + lockout, user profile/settings, instrument edit restrictions
 - [x] Phase 0: Domain/Application/Infrastructure split, Serilog, ProblemDetails, IClock/ICurrentUser, Tailwind v4 sidebar layout, Vitest
 - [x] Phase 2: Brokerage/Cash account types, account currency, transaction currency+FxRate (stored, not yet applied), new tx types (Interest/Tax/TransferIn/TransferOut/Split), editable transactions (PUT) with oversell re-validation, paginated/filterable transaction list, `Instrument.ProviderSymbol`, `ValuationService` (market value, unrealized P/L, allocation, XIRR) + `/api/dashboard`, web Dashboard page
+- [x] Watchlist: `WatchlistItem` (per user) over the shared catalog, Yahoo symbol search (`ISymbolSearch`), import endpoint, `InstrumentPicker` in the transaction form, Instruments tab reworked into Watchlist (`/instruments` redirects)
 - [x] Phase 3: persisted `PriceBar`/`FxRate`/`PortfolioSnapshot` entities and migration, Yahoo+Stooq quote fallback, NBP FX provider, 24-hour refresh worker, manual `/api/market/refresh`, account snapshot history API/chart, PLN FX conversion in valuation
 
 ## 8. Roadmap (suggested order)

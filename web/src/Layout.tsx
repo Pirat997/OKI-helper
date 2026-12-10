@@ -23,7 +23,7 @@ export default function Layout({ requireAuth = false }: { requireAuth?: boolean 
           <NavLink to="/" end className={linkClass}>Market</NavLink>
           {auth && <NavLink to="/dashboard" className={linkClass}>Dashboard</NavLink>}
           {auth && <NavLink to="/accounts" className={linkClass}>Accounts</NavLink>}
-          {auth && <NavLink to="/instruments" className={linkClass}>Instruments</NavLink>}
+          {auth && <NavLink to="/watchlist" className={linkClass}>Watchlist</NavLink>}
           {auth && <NavLink to="/settings" className={linkClass}>Settings</NavLink>}
         </nav>
         <div className="mt-auto flex flex-col gap-2 px-3 py-2 text-sm">

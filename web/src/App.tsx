@@ -6,7 +6,7 @@ import LoginPage from './pages/LoginPage'
 import DashboardPage from './pages/DashboardPage'
 import AccountsPage from './pages/AccountsPage'
 import AccountDetailPage from './pages/AccountDetailPage'
-import InstrumentsPage from './pages/InstrumentsPage'
+import WatchlistPage from './pages/WatchlistPage'
 import SettingsPage from './pages/SettingsPage'
 
 export default function App() {
@@ -22,7 +22,8 @@ export default function App() {
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/accounts" element={<AccountsPage />} />
         <Route path="/accounts/:id" element={<AccountDetailPage />} />
-        <Route path="/instruments" element={<InstrumentsPage />} />
+        <Route path="/watchlist" element={<WatchlistPage />} />
+        <Route path="/instruments" element={<Navigate to="/watchlist" replace />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>
     </Routes>

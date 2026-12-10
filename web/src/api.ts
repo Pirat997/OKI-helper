@@ -8,6 +8,9 @@ export interface InstrumentInput { symbol: string; name: string; isin?: string |
 export interface PricePoint { date: string; close: number }
 export interface History { symbol: string; name: string; currency: string; range: string; points: PricePoint[] }
 export type HistoryRange = '1m' | '6m' | '1y' | '5y' | 'max'
+export interface SearchResult { instrumentId: number | null; symbol: string; name: string; market: Market; type: InstrumentType; currency: string; providerSymbol: string; exchange?: string | null; inWatchlist: boolean }
+export interface ImportInput { providerSymbol: string; symbol: string; name: string; market: Market; type: InstrumentType; currency?: string | null; watch: boolean }
+export interface WatchlistItem { instrumentId: number; symbol: string; name: string; market: Market; type: InstrumentType; currency: string; providerSymbol: string; price: number | null; change: number | null; changePercent: number | null; time: string | null }
 export interface MarketItem { symbol: string; name: string; market: string; type: InstrumentType; currency: string; price: number | null; change: number | null; changePercent: number | null; time: string | null }
 export type TransactionType = 'Deposit' | 'Withdrawal' | 'Buy' | 'Sell' | 'Dividend' | 'Fee' | 'Interest' | 'Tax' | 'TransferIn' | 'TransferOut' | 'Split'
 export interface Transaction { id: number; type: TransactionType; date: string; instrumentId?: number | null; symbol?: string | null; quantity?: number | null; price?: number | null; commission: number; amount: number; note?: string | null; currency: string; fxRate: number }
@@ -118,6 +121,11 @@ export const api = {
   instruments: (q = '') => request<Instrument[]>('GET', `/api/instruments?q=${encodeURIComponent(q)}`),
   createInstrument: (i: InstrumentInput) => request<Instrument>('POST', '/api/instruments', i),
   deleteInstrument: (id: number) => request<void>('DELETE', `/api/instruments/${id}`),
+  searchInstruments: (q = '') => request<SearchResult[]>('GET', `/api/instruments/search?q=${encodeURIComponent(q)}`),
+  importInstrument: (r: ImportInput) => request<Instrument>('POST', '/api/instruments/import', r),
+  watchlist: () => request<WatchlistItem[]>('GET', '/api/watchlist'),
+  addToWatchlist: (instrumentId: number) => request<void>('POST', `/api/watchlist/${instrumentId}`),
+  removeFromWatchlist: (instrumentId: number) => request<void>('DELETE', `/api/watchlist/${instrumentId}`),
 }
 
 

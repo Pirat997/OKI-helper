@@ -126,3 +126,11 @@ public class PortfolioSnapshot
     public decimal Cash { get; set; }
     public string Currency { get; set; } = "PLN";
 }
+
+public class WatchlistItem
+{
+    public int Id { get; set; }
+    public string UserId { get; set; } = "";
+    public int InstrumentId { get; set; }
+    public DateTime CreatedAt { get; set; }
+}

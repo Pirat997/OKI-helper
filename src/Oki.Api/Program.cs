@@ -36,6 +36,7 @@ builder.Services.AddScoped<ValuationService>();
 builder.Services.AddScoped<ProfileService>();
 builder.Services.AddScoped<AuditService>();
 builder.Services.AddScoped<MarketDataService>();
+builder.Services.AddScoped<WatchlistService>();
 builder.Services.AddHostedService<MarketDataRefreshWorker>();
 builder.Services.AddProblemDetails();
 
@@ -104,6 +105,12 @@ builder.Services.AddHttpClient<NbpFxProvider>(c =>
     c.DefaultRequestHeaders.UserAgent.ParseAdd("OKI-Helper/1.0");
 });
 builder.Services.AddScoped<IFxProvider, NbpFxProvider>();
+builder.Services.AddHttpClient<YahooSymbolSearch>(c =>
+{
+    c.Timeout = TimeSpan.FromSeconds(10);
+    c.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0");
+});
+builder.Services.AddScoped<ISymbolSearch, YahooSymbolSearch>();
 
 var app = builder.Build();
 
@@ -132,6 +139,7 @@ app.MapDashboard();
 app.MapProfile();
 app.MapAdmin();
 app.MapMarketData();
+app.MapWatchlist();
 
 app.Run();
 

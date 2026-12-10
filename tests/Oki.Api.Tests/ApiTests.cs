@@ -18,6 +18,16 @@ public class FakeQuotes : IQuoteProvider
         Task.FromResult<IReadOnlyList<PricePoint>?>([new(new DateOnly(2026, 1, 1), 100m), new(new DateOnly(2026, 1, 2), 101m)]);
 }
 
+public class FakeSearch : ISymbolSearch
+{
+    public Task<IReadOnlyList<SymbolMatch>> SearchAsync(string q, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<SymbolMatch>>(q.Contains("vwce", StringComparison.OrdinalIgnoreCase)
+            ? [new SymbolMatch("VWCE.DE", "VWCE", "Vanguard FTSE All-World UCITS", "XETRA", "Other", "ETF", "EUR")]
+            : q.Contains("zzz", StringComparison.OrdinalIgnoreCase)
+            ? [new SymbolMatch("ZZZ.DE", "ZZZ", "Zzz Fund", "XETRA", "Other", "ETF", "EUR")]
+            : []);
+}
+
 public class FakeFx : IFxProvider
 {
     public Task<IReadOnlyList<FxQuote>> GetRatesAsync(DateOnly date, CancellationToken ct = default) =>
@@ -37,6 +47,8 @@ public class ApiFactory : WebApplicationFactory<Program>
         {
             s.RemoveAll<Oki.Application.Quotes.IQuoteProvider>();
             s.AddSingleton<Oki.Application.Quotes.IQuoteProvider, FakeQuotes>();
+            s.RemoveAll<Oki.Application.Quotes.ISymbolSearch>();
+            s.AddSingleton<Oki.Application.Quotes.ISymbolSearch, FakeSearch>();
             s.RemoveAll<Oki.Application.Quotes.IFxProvider>();
             s.AddSingleton<Oki.Application.Quotes.IFxProvider, FakeFx>();
         });

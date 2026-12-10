@@ -31,7 +31,7 @@ describe('Layout', () => {
     localStorage.setItem('oki.auth', JSON.stringify({ token: 't', email: 'a@b.pl', displayName: 'Ann' }))
     renderLayout('/')
     expect(screen.getByRole('link', { name: 'Accounts' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Instruments' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Watchlist' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Settings' })).toBeInTheDocument()
     expect(screen.getByText('Ann')).toBeInTheDocument()
   })

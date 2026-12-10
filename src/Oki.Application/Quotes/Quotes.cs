@@ -26,3 +26,10 @@ public static class HistoryRanges
     private static readonly HashSet<string> Valid = ["1m", "6m", "1y", "5y", "max"];
     public static bool IsValid(string range) => Valid.Contains(range);
 }
+
+public record SymbolMatch(string ProviderSymbol, string Symbol, string Name, string Exchange, string Market, string Type, string Currency);
+
+public interface ISymbolSearch
+{
+    Task<IReadOnlyList<SymbolMatch>> SearchAsync(string query, CancellationToken ct = default);
+}

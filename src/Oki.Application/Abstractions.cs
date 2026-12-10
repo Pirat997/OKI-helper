@@ -13,6 +13,7 @@ public interface IAppDbContext
     DbSet<PriceBar> PriceBars { get; }
     DbSet<FxRate> FxRates { get; }
     DbSet<PortfolioSnapshot> PortfolioSnapshots { get; }
+    DbSet<WatchlistItem> WatchlistItems { get; }
     Task<int> SaveChangesAsync(CancellationToken ct = default);
 }
 
