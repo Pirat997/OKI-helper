@@ -5,7 +5,7 @@ public enum RetirementWrapper { IKE, IKZE, OKI }
 public record ProjectionInput(int Year, int CurrentAge, int RetirementAge, decimal AnnualContribution,
     decimal ExpectedReturn, decimal Inflation, decimal ContributionGrowth, decimal AnnualGrossSalary,
     bool SelfEmployed = false, bool EarlyPension = false, int PriorContributionYears = 0,
-    int? Seed = null, decimal Volatility = 0.15m);
+    int? Seed = null, decimal Volatility = 0.15m, bool LinearTax = false);
 
 /// <summary>Year labels the contribution year; Age is the age at the next anniversary.
 /// Balance and RefundBalance are before exit taxes; Net includes both after liquidation.</summary>
@@ -94,8 +94,9 @@ public static class RetirementProjection
             if (age < 18) contribution = Math.Min(contribution, p.AnnualGrossSalary);
             basis += contribution;
             if (contribution > 0) paidYears++;
-            var refund = wrapper == RetirementWrapper.IKZE
-                ? Pit(p.AnnualGrossSalary, c) - Pit(p.AnnualGrossSalary - contribution, c) : 0m;
+            var refund = wrapper != RetirementWrapper.IKZE ? 0m : p.LinearTax
+                ? c.PitLinearRate * contribution
+                : Pit(p.AnnualGrossSalary, c) - Pit(p.AnnualGrossSalary - contribution, c);
 
             int cutoff = i + 1 - ikeYears;
             // Once the cutoff reaches the opening date all (unknown-sized) prior payments are old.
@@ -143,6 +144,8 @@ public static class RetirementProjection
             {
                 RetirementWrapper.IKE when !qualified => GainsTax(balance, basis, c),
                 RetirementWrapper.IKZE when qualified => balance * c.IkzeExitRate,
+                // Linear taxpayers: the withdrawal is taxed on the scale on its own, outside business income.
+                RetirementWrapper.IKZE when p.LinearTax => Pit(balance, c),
                 // Exit at next anniversary: same gross salary, no further IKZE deduction that year.
                 RetirementWrapper.IKZE => Pit(p.AnnualGrossSalary + balance, c) - Pit(p.AnnualGrossSalary, c),
                 _ => 0
@@ -181,7 +184,7 @@ public static class RetirementProjection
         if (c.IkeLimit < 0 || c.IkzeLimit < 0 || c.IkzeSelfEmployedLimit < 0 || c.OkiLimit < 0
             || c.PitAllowance < 0 || c.PitThreshold < c.PitAllowance || c.PitUpperRate < c.PitLowerRate
             || InvalidRate(c.PitLowerRate) || InvalidRate(c.PitUpperRate) || InvalidRate(c.BelkaRate)
-            || InvalidRate(c.IkzeExitRate) || InvalidRate(c.OkiTaxRate))
+            || InvalidRate(c.IkzeExitRate) || InvalidRate(c.OkiTaxRate) || InvalidRate(c.PitLinearRate))
             throw new ArgumentException("Invalid tax limits, PIT brackets or fractional tax rates.", nameof(c));
     }
 }

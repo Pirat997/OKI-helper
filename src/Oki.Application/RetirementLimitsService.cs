@@ -21,7 +21,7 @@ public class RetirementLimitsService(IAppDbContext db, ICurrentUser user)
         if (config.PitAllowance < 0 || config.PitThreshold <= 0 || config.PitThreshold < config.PitAllowance)
             errors["pitThreshold"] = ["Provide a positive threshold at or above the non-negative allowance."];
         if (config.PitLowerRate is < 0 or > 1 || config.PitUpperRate is < 0 or > 1 || config.PitUpperRate < config.PitLowerRate
-            || config.BelkaRate is < 0 or > 1 || config.IkzeExitRate is < 0 or > 1 || config.OkiTaxRate is < 0 or > 1)
+            || config.PitLinearRate is < 0 or > 1 || config.BelkaRate is < 0 or > 1 || config.IkzeExitRate is < 0 or > 1 || config.OkiTaxRate is < 0 or > 1)
             errors["rates"] = ["Use fractions from 0 to 1; the upper PIT rate cannot be below the lower rate."];
         if (errors.Count != 0) return Result<TaxYearConfig>.Invalid(errors);
 

@@ -426,6 +426,9 @@ namespace Oki.Infrastructure.Persistence.Migrations
                     b.Property<decimal>("PitAllowance")
                         .HasColumnType("TEXT");
 
+                    b.Property<decimal>("PitLinearRate")
+                        .HasColumnType("TEXT");
+
                     b.Property<decimal>("PitLowerRate")
                         .HasColumnType("TEXT");
 
@@ -451,6 +454,7 @@ namespace Oki.Infrastructure.Persistence.Migrations
                             OkiLimit = 0m,
                             OkiTaxRate = 0m,
                             PitAllowance = 30000m,
+                            PitLinearRate = 0.19m,
                             PitLowerRate = 0.12m,
                             PitThreshold = 120000m,
                             PitUpperRate = 0.32m
@@ -466,6 +470,7 @@ namespace Oki.Infrastructure.Persistence.Migrations
                             OkiLimit = 100000m,
                             OkiTaxRate = 0.0085m,
                             PitAllowance = 30000m,
+                            PitLinearRate = 0.19m,
                             PitLowerRate = 0.12m,
                             PitThreshold = 120000m,
                             PitUpperRate = 0.32m

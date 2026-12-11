@@ -40,10 +40,10 @@ Gotchas:
 ## 4. Repository layout
 ```
 src/Oki.Domain/             Entities + enums (incl. UserProfile, AuditLog, `[Encrypted]` attribute, Roles), Portfolio/PortfolioCalculator (pure logic). No dependencies.
-                            RetirementProjection and TreasuryBondCalculator contain the pure PLN planning models.
+                            RetirementProjection, RetirementComparison and TreasuryBondCalculator contain pure PLN planning models.
 src/Oki.Application/        Ports (IAppDbContext, IClock, ICurrentUser, IEncryptor, IAuditLog, IQuoteProvider + Quote/PricePoint), Result<T>,
                             services: AccountService, InstrumentService, TransactionService, MarketService (default market list),
-                            ProfileService, AuditService, ValuationService (account/dashboard valuation, allocation, XIRR)
+                            ProfileService, AuditService, ValuationService (account/dashboard valuation, allocation, XIRR), RetirementComparisonService
 src/Oki.Infrastructure/     Persistence/ (AppDbContext incl. [Encrypted] value converters, AppUser, DbInitializer, IdentitySeeder, AuditInterceptor,
                             AuditLogService, Migrations/), Security/AesGcmEncryptor, Quotes/YahooQuoteProvider
                             (cache: quote 1 min, history 10 min), SystemClock, DependencyInjection.AddInfrastructure
@@ -52,10 +52,12 @@ src/Oki.Api/                Composition root + HTTP only
   CurrentUser.cs            ICurrentUser from the JWT NameIdentifier claim
   Endpoints/                Thin endpoints calling Application services; ResultExtensions maps Result<T> -> HTTP
                             (Invalid 400, NotFound 404, Conflict 409 {error}, Forbidden 403 {error}, Unavailable 502); AuthEndpoints (Identity/JWT) lives here;
-                            ProfileEndpoints, AdminEndpoints (Admin role only), DashboardEndpoints (/api/dashboard)
-tests/Oki.Domain.Tests/     PortfolioCalculatorTests, XirrCalculatorTests
+                            ProfileEndpoints, AdminEndpoints (Admin role only), DashboardEndpoints (/api/dashboard),
+                            RetirementComparisonEndpoints (/api/public/retirement-compare)
+tests/Oki.Domain.Tests/     PortfolioCalculatorTests, XirrCalculatorTests, RetirementComparisonTests
 tests/Oki.Api.Tests/        ApiTests.cs (auth, accounts, instruments, market, error handling), TransactionTests.cs (API),
-                            SecurityTests.cs (encryptor, roles, audit, profile, lockout, rate limit, startup), ValuationTests.cs
+                            SecurityTests.cs (encryptor, roles, audit, profile, lockout, rate limit, startup), ValuationTests.cs,
+                            RetirementComparisonApiTests
 web/src/
   api.ts                    Typed fetch client, auth token in localStorage ("oki.auth"), 401 -> /login
   App.tsx                   Routes (public vs authenticated)
@@ -93,6 +95,7 @@ Services get the current user through `ICurrentUser`, never from `HttpContext`.
 | Method & path | Auth | Notes |
 |---|---|---|
 | POST `/api/auth/register`, `/api/auth/login` | no | returns `{token,email,displayName}` |
+| POST `/api/public/retirement-compare` | no | deterministic seven-strategy comparison; rate-limited per IP; stateless and does not log inputs |
 | GET `/api/market/overview` | no | 19 default instruments (GPW/US stocks, ETFs incl. UCITS in EUR) with price, change, % |
 | GET `/api/market/history/{symbol}?range=1m\|6m\|1y\|5y\|max` | no | only known default symbols (not an open proxy) |
 | GET/POST `/api/accounts`, GET/PUT/DELETE `/api/accounts/{id}` | yes | |
@@ -108,7 +111,7 @@ Services get the current user through `ICurrentUser`, never from `HttpContext`.
 | GET `/api/accounts/{id}/snapshots?days=` | yes | owned-account persisted value/cost/cash history (1–3650 days) |
 | GET/PUT `/api/profile` | yes | base currency, locale, tax scale, gross salary (encrypted at rest) |
 | GET `/api/admin/audit-log?take=` | Admin | latest audit entries |
-| GET `/api/retirement/tax-years`, PUT `/api/admin/tax-years/{year}` | yes / Admin | read annual assumptions; create or replace a year's settings (rates are fractions) |
+| GET `/api/retirement/tax-years`, PUT `/api/admin/tax-years/{year}` | yes / Admin | read annual assumptions; create or replace a year's settings (rates are fractions, including `PitLinearRate`) |
 | GET `/api/retirement/contributions?selfEmployed=` | yes | owned wrapper deposits in PLN by account/year; OKI limit is a provisional asset exemption, not a deposit quota |
 | POST `/api/retirement/planners/{wrapper}/project` | yes | IKE, IKZE or OKI scenario; optional seed for Monte Carlo P10/P50/P90; persists encrypted inputs and outputs |
 | GET `/api/retirement/runs`, GET `/api/retirement/runs/{id}` | yes | latest 100 own planner runs or one run with its original assumptions and result |
@@ -120,6 +123,7 @@ Default market list lives in `Endpoints/MarketEndpoints.cs` (`Defaults`, with Ya
 ## 7. Status
 Done:
 - [x] Phase 7: retirement hub with configurable yearly tax rules, deposit warnings and history, after-tax projections vs brokerage, and a six-series treasury bond register with maturity/coupon calendars.
+- [x] Phase 9a backend: stateless public IKE/IKZE/OKI comparison API, configurable linear PIT rate, migration and tests; the 9a-web session remains before Phase 9a is complete.
 - [x] Scaffold (API + React/TS + SQLite + tests), dark theme
 - [x] Multi-user register/login (JWT), reject tokens of deleted users
 - [x] Accounts CRUD (IKE/IKZE/OKI)
@@ -135,6 +139,7 @@ Done:
 
 ## 8. Roadmap (suggested order)
 See [docs/PLAN.md](docs/PLAN.md) for the authoritative phased plan; the list below is the original short roadmap.
+Phase 9a backend is implemented; the public comparison page, charts and PDF export remain before the phase is complete.
 1. **Persisted snapshot/TWR quality:** backfill better historical data, add complete snapshot charts, and implement true time-weighted return (TWR); improve FX fallback/transaction-date FX history.
 2. **Yearly limits (implemented):** review tax-year settings annually; verify OKI legislation before relying on any scenario.
 3. **Polish treasury bonds (implemented):** manual terms and holdings; possible follow-up: historical issue terms and index feeds.
@@ -144,7 +149,7 @@ See [docs/PLAN.md](docs/PLAN.md) for the authoritative phased plan; the list bel
 7. **Deployment (only when asked):** multi-stage Dockerfile (API serves built SPA from `web/dist`), Caddy for HTTPS, SQLite on a persistent volume + nightly backup, GitHub Actions CI/CD, strong `Jwt__Key` from env, CORS locked down.
 
 ## 9. Known limitations / decisions
-- Projections freeze the starting year's nominal rules and begin with zero capital. IKZE approximates progressive PIT on gross salary, excluding social contributions and other reliefs. The 2027 seed carries forward IKE/IKZE values; its OKI asset exemption and annual levy are unverified assumptions. Review settings every year.
+- Projections freeze the starting year's nominal rules and begin with zero capital. The public comparison treats gross salary as PIT-taxable income; linear-regime IKZE relief is the configured linear rate times contribution, and early withdrawal is taxed on the PIT scale separately. Health-contribution and ZUS effects are ignored. The 2027 seed carries forward IKE/IKZE values; its OKI asset exemption and annual levy are unverified assumptions. Review settings every year.
 - Contribution history reflects edited/deleted deposits at their recorded PLN exchange rate. Withdrawals and transfers do not restore quota; deposit warnings are advisory, not posting restrictions.
 - Treasury bonds use a separate PLN register, not ledger transactions or dashboard assets. Calendar and redemption amounts are gross estimates using the entered issue terms, a constant CPI/reference-rate assumption and no business-day adjustment.
 - Yahoo endpoint is unofficial and may rate-limit or change; quotes are delayed and cached 1 min.
@@ -152,7 +157,7 @@ See [docs/PLAN.md](docs/PLAN.md) for the authoritative phased plan; the list bel
 - XIRR is money-weighted (external flows to today's value), not a true time-weighted return; TWR needs persisted daily snapshots (planned).
 - Instrument catalog is shared; edits restricted to creator/Admin.
 - Role claims live in the JWT until it expires (24 h); a demoted admin keeps access until then. No refresh tokens.
-- Rate limiting is per remote IP; behind a reverse proxy configure forwarded headers first.
+- Auth and public-comparison rate limits are per remote IP (public comparison defaults to 30 requests/minute); behind a reverse proxy configure forwarded headers first.
 - JWT stored in `localStorage` (simple; revisit if exposed publicly).
 - Single SQLite file; fine for personal use.
 - Migration snapshot entity names were renamed in Phase 0 (`Oki.Domain.*`, `Oki.Infrastructure.Persistence.AppUser`); migration IDs are unchanged. Tailwind preflight is not enabled yet, so legacy CSS and utilities coexist.

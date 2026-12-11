@@ -40,6 +40,7 @@ builder.Services.AddScoped<WatchlistService>();
 builder.Services.AddScoped<TreasuryBondService>();
 builder.Services.AddScoped<RetirementLimitsService>();
 builder.Services.AddScoped<RetirementPlannerService>();
+builder.Services.AddScoped<RetirementComparisonService>();
 // Binding failures should return 400, including when the development exception handler is active.
 builder.Services.Configure<RouteHandlerOptions>(o => o.ThrowOnBadRequest = false);
 builder.Services.AddHostedService<MarketDataRefreshWorker>();
@@ -90,6 +91,13 @@ builder.Services.AddRateLimiter(o =>
         _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = builder.Configuration.GetValue("RateLimiting:AuthPermitPerMinute", 10),
+            Window = TimeSpan.FromMinutes(1),
+        }));
+    o.AddPolicy("public", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = builder.Configuration.GetValue("RateLimiting:PublicPermitPerMinute", 30),
             Window = TimeSpan.FromMinutes(1),
         }));
 });
@@ -148,6 +156,7 @@ app.MapWatchlist();
 app.MapTreasuryBonds();
 app.MapRetirementLimits();
 app.MapRetirementPlanners();
+app.MapRetirementComparison();
 
 app.Run();
 
