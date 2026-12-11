@@ -181,6 +181,42 @@ namespace Oki.Infrastructure.Persistence.Migrations
                     b.ToTable("AuditLogs");
                 });
 
+            modelBuilder.Entity("Oki.Domain.CalculationRun", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EngineVersion")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("InputJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OutputJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("CalculationRuns");
+                });
+
             modelBuilder.Entity("Oki.Domain.FxRate", b =>
                 {
                     b.Property<int>("Id")
@@ -361,6 +397,81 @@ namespace Oki.Infrastructure.Persistence.Migrations
                     b.ToTable("PriceBars");
                 });
 
+            modelBuilder.Entity("Oki.Domain.TaxYearConfig", b =>
+                {
+                    b.Property<int>("Year")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("BelkaRate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("IkeLimit")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("IkzeExitRate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("IkzeLimit")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("IkzeSelfEmployedLimit")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("OkiLimit")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("OkiTaxRate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("PitAllowance")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("PitLowerRate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("PitThreshold")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("PitUpperRate")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Year");
+
+                    b.ToTable("TaxYearConfigs");
+
+                    b.HasData(
+                        new
+                        {
+                            Year = 2026,
+                            BelkaRate = 0.19m,
+                            IkeLimit = 28260m,
+                            IkzeExitRate = 0.10m,
+                            IkzeLimit = 11304m,
+                            IkzeSelfEmployedLimit = 16956m,
+                            OkiLimit = 0m,
+                            OkiTaxRate = 0m,
+                            PitAllowance = 30000m,
+                            PitLowerRate = 0.12m,
+                            PitThreshold = 120000m,
+                            PitUpperRate = 0.32m
+                        },
+                        new
+                        {
+                            Year = 2027,
+                            BelkaRate = 0.19m,
+                            IkeLimit = 28260m,
+                            IkzeExitRate = 0.10m,
+                            IkzeLimit = 11304m,
+                            IkzeSelfEmployedLimit = 16956m,
+                            OkiLimit = 100000m,
+                            OkiTaxRate = 0.0085m,
+                            PitAllowance = 30000m,
+                            PitLowerRate = 0.12m,
+                            PitThreshold = 120000m,
+                            PitUpperRate = 0.32m
+                        });
+                });
+
             modelBuilder.Entity("Oki.Domain.Transaction", b =>
                 {
                     b.Property<int>("Id")
@@ -411,6 +522,44 @@ namespace Oki.Infrastructure.Persistence.Migrations
                     b.HasIndex("AccountId", "Date");
 
                     b.ToTable("Transactions");
+                });
+
+            modelBuilder.Entity("Oki.Domain.TreasuryBondHolding", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AccountId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("FeePerBond")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("FirstRatePercent")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("IndexRatePercent")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("MarginPercent")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly>("PurchaseDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Series")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId");
+
+                    b.ToTable("TreasuryBondHoldings");
                 });
 
             modelBuilder.Entity("Oki.Domain.UserProfile", b =>
@@ -593,6 +742,15 @@ namespace Oki.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Oki.Domain.CalculationRun", b =>
+                {
+                    b.HasOne("Oki.Infrastructure.Persistence.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Oki.Domain.InvestmentAccount", b =>
                 {
                     b.HasOne("Oki.Infrastructure.Persistence.AppUser", null)
@@ -632,6 +790,15 @@ namespace Oki.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("InstrumentId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Oki.Domain.TreasuryBondHolding", b =>
+                {
+                    b.HasOne("Oki.Domain.InvestmentAccount", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Oki.Domain.UserProfile", b =>

@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import Layout from './Layout'
 import HomePage from './pages/HomePage'
@@ -8,6 +9,8 @@ import AccountsPage from './pages/AccountsPage'
 import AccountDetailPage from './pages/AccountDetailPage'
 import WatchlistPage from './pages/WatchlistPage'
 import SettingsPage from './pages/SettingsPage'
+
+const RetirementPage = lazy(() => import('./pages/RetirementPage'))
 
 export default function App() {
   return (
@@ -25,10 +28,10 @@ export default function App() {
         <Route path="/watchlist" element={<WatchlistPage />} />
         <Route path="/instruments" element={<Navigate to="/watchlist" replace />} />
         <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/retirement/*" element={<Suspense fallback={<p>Loading retirement hub…</p>}><RetirementPage /></Suspense>} />
       </Route>
     </Routes>
   )
 }
-
 
 

@@ -60,7 +60,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+export async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
   const auth = getAuth()
   const res = await fetch(url, {
     method,
@@ -127,6 +127,5 @@ export const api = {
   addToWatchlist: (instrumentId: number) => request<void>('POST', `/api/watchlist/${instrumentId}`),
   removeFromWatchlist: (instrumentId: number) => request<void>('DELETE', `/api/watchlist/${instrumentId}`),
 }
-
 
 

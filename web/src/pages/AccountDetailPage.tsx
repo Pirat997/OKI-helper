@@ -3,14 +3,54 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import InstrumentPicker from '../InstrumentPicker'
-import { api, type TransactionType } from '../api'
+import { api, type Account, type Transaction, type TransactionType } from '../api'
+import { contributionKey, contributionsQuery } from '../retirementLimitsApi'
 
 const TYPES: TransactionType[] = ['Deposit', 'Withdrawal', 'Buy', 'Sell', 'Dividend', 'Fee', 'Interest', 'Tax', 'TransferIn', 'TransferOut', 'Split']
 const fmt = (n: number, d = 2) => n.toLocaleString('pl-PL', { minimumFractionDigits: d, maximumFractionDigits: d })
 const today = () => new Date().toISOString().slice(0, 10)
 const PAGE_SIZE = 20
 
-const emptyForm = { type: 'Deposit' as TransactionType, date: today(), instrumentId: '', instrumentLabel: '', quantity: '', price: '', commission: '', amount: '', note: '' }
+const emptyForm = { type: 'Deposit' as TransactionType, date: today(), instrumentId: '', instrumentLabel: '', quantity: '', price: '', commission: '', amount: '', fxRate: '', note: '' }
+
+function DepositLimit({ account, date, amount, rate, original }: {
+  account: Account; date: string; amount: number; rate: number; original: Transaction | null
+}) {
+  const [basis, setBasis] = useState('')
+  const needsChoice = account.type === 'IKZE' && !basis
+  const query = useQuery({ ...contributionsQuery(basis === 'self-employed'), enabled: !needsChoice })
+  const year = Number(date.split('-')[0])
+  const row = query.data?.find(r => r.accountId === account.id && r.year === year)
+  const replaced = original?.type === 'Deposit' && Number(original.date.split('-')[0]) === year
+    ? original.amount * (original.currency === 'PLN' ? 1 : original.fxRate) : 0
+  const projected = (row?.contributed ?? 0) - replaced + amount * rate
+
+  return (
+    <>
+      {account.type === 'IKZE' && <label>IKZE limit
+        <select value={basis} onChange={e => setBasis(e.target.value)}>
+          <option value="">Choose a limit to check</option>
+          <option value="standard">Standard</option>
+          <option value="self-employed">Self-employed</option>
+        </select>
+      </label>}
+      {!needsChoice && year > 0 && amount > 0 && rate > 0 && <div role="status">
+        {query.isError ? <p>Could not check the contribution limit.</p>
+          : query.isPending ? <p>Checking contribution limit…</p>
+          : row?.limit == null ? <p>No contribution limit configured for {year}.</p>
+          : account.type === 'OKI' ? <p>{year < 2027 ? 'OKI starts in 2027.' :
+              `Projected contributions: ${fmt(projected)} PLN. The provisional ${fmt(row.limit)} PLN exemption applies to assets, not deposits.`}</p>
+          : <>
+            <p>Projected contribution: {fmt(projected)} PLN of {fmt(row.limit)} PLN for {year}.</p>
+            {year === 2027 && <p className="muted">The 2027 limit is provisional.</p>}
+            {projected - row.limit > Number.EPSILON * Math.max(1, projected) && (
+              <p className="down">This deposit would exceed the annual limit.</p>
+            )}
+          </>}
+      </div>}
+    </>
+  )
+}
 
 export default function AccountDetailPage() {
   const id = Number(useParams().id)
@@ -19,6 +59,7 @@ export default function AccountDetailPage() {
     qc.invalidateQueries({ queryKey: ['summary', id] })
     qc.invalidateQueries({ queryKey: ['transactions', id] })
     qc.invalidateQueries({ queryKey: ['valuation', id] })
+    qc.invalidateQueries({ queryKey: contributionKey })
   }
 
   const { data: account } = useQuery({ queryKey: ['accounts'], queryFn: api.accounts, select: (l) => l.find((a) => a.id === id) })
@@ -39,13 +80,17 @@ export default function AccountDetailPage() {
   const txs = txPage?.items ?? []
   const totalPages = txPage ? Math.max(1, Math.ceil(txPage.total / PAGE_SIZE)) : 1
 
-  const [editingId, setEditingId] = useState<number | null>(null)
+  const [original, setOriginal] = useState<Transaction | null>(null)
+  const editingId = original?.id
   const [form, setForm] = useState(emptyForm)
   const [error, setError] = useState('')
 
   const isTrade = form.type === 'Buy' || form.type === 'Sell'
   const isSplit = form.type === 'Split'
   const needsInstrument = isTrade || isSplit || form.type === 'Dividend'
+  const retirementDeposit = form.type === 'Deposit' && account && ['IKE', 'IKZE', 'OKI'].includes(account.type)
+  const depositCurrency = original?.currency ?? account?.currency
+  const needsDepositFx = retirementDeposit && depositCurrency !== 'PLN'
 
   const buildInput = () => ({
     type: form.type, date: form.date, note: form.note || null,
@@ -54,9 +99,11 @@ export default function AccountDetailPage() {
     price: isTrade ? Number(form.price) : null,
     commission: isTrade ? Number(form.commission) || 0 : null,
     amount: isTrade || isSplit ? null : Number(form.amount),
+    ...(original && { currency: original.currency, fxRate: original.fxRate }),
+    ...(needsDepositFx && { currency: depositCurrency, fxRate: Number(form.fxRate) }),
   })
 
-  const resetForm = () => { setForm(emptyForm); setEditingId(null) }
+  const resetForm = () => { setForm(emptyForm); setOriginal(null) }
 
   const add = useMutation({
     mutationFn: () => api.addTransaction(id, buildInput()),
@@ -77,9 +124,10 @@ export default function AccountDetailPage() {
   const submit = (e: FormEvent) => { e.preventDefault(); editingId ? update.mutate(editingId) : add.mutate() }
 
   const startEdit = (t: typeof txs[number]) => {
-    setEditingId(t.id)
+    setOriginal(t)
     setForm({
       type: t.type, date: t.date, instrumentId: t.instrumentId ? String(t.instrumentId) : '', instrumentLabel: t.symbol ?? '',
+      fxRate: String(t.fxRate),
       quantity: t.quantity != null ? String(t.quantity) : '', price: t.price != null ? String(t.price) : '',
       commission: t.commission ? String(t.commission) : '', amount: t.amount ? String(t.amount) : '', note: t.note ?? '',
     })
@@ -179,6 +227,13 @@ export default function AccountDetailPage() {
           </label>
         ) : (
           <label>Amount<input type="number" step="any" min="0" required value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></label>
+        )}
+        {needsDepositFx && <label>Deposit FX rate (PLN per {depositCurrency})
+          <input type="number" step="any" min="0.00000001" required value={form.fxRate}
+            onChange={e => setForm({ ...form, fxRate: e.target.value })} /></label>}
+        {retirementDeposit && (
+          <DepositLimit key={account.id} account={account} date={form.date} amount={Number(form.amount)}
+            rate={needsDepositFx ? Number(form.fxRate) : 1} original={original} />
         )}
         <label>Note<input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></label>
         {error && <p className="error">{error}</p>}

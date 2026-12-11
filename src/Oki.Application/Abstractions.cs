@@ -14,6 +14,9 @@ public interface IAppDbContext
     DbSet<FxRate> FxRates { get; }
     DbSet<PortfolioSnapshot> PortfolioSnapshots { get; }
     DbSet<WatchlistItem> WatchlistItems { get; }
+    DbSet<TaxYearConfig> TaxYearConfigs { get; }
+    DbSet<CalculationRun> CalculationRuns { get; }
+    DbSet<TreasuryBondHolding> TreasuryBondHoldings { get; }
     Task<int> SaveChangesAsync(CancellationToken ct = default);
 }
 

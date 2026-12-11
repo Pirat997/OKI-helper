@@ -24,6 +24,7 @@ describe('Layout', () => {
     renderLayout('/')
     expect(screen.getByRole('link', { name: 'Market' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Accounts' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Retirement' })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Log in' })).toBeInTheDocument()
   })
 
@@ -31,6 +32,7 @@ describe('Layout', () => {
     localStorage.setItem('oki.auth', JSON.stringify({ token: 't', email: 'a@b.pl', displayName: 'Ann' }))
     renderLayout('/')
     expect(screen.getByRole('link', { name: 'Accounts' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Retirement' })).toHaveAttribute('href', '/retirement')
     expect(screen.getByRole('link', { name: 'Watchlist' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Settings' })).toBeInTheDocument()
     expect(screen.getByText('Ann')).toBeInTheDocument()

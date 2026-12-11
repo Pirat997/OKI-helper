@@ -19,6 +19,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, IEncryptor enc
     public DbSet<FxRate> FxRates => Set<FxRate>();
     public DbSet<PortfolioSnapshot> PortfolioSnapshots => Set<PortfolioSnapshot>();
     public DbSet<WatchlistItem> WatchlistItems => Set<WatchlistItem>();
+    public DbSet<TaxYearConfig> TaxYearConfigs => Set<TaxYearConfig>();
+    public DbSet<CalculationRun> CalculationRuns => Set<CalculationRun>();
+    public DbSet<TreasuryBondHolding> TreasuryBondHoldings => Set<TreasuryBondHolding>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -93,6 +96,22 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, IEncryptor enc
             e.HasOne<Instrument>().WithMany().HasForeignKey(x => x.InstrumentId).OnDelete(DeleteBehavior.Cascade);
         });
 
+        b.Entity<TaxYearConfig>(e =>
+        {
+            e.HasKey(x => x.Year);
+            e.Property(x => x.Year).ValueGeneratedNever();
+            e.HasData(TaxYearConfig.SeedData());
+        });
+        b.Entity<CalculationRun>(e =>
+        {
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<TreasuryBondHolding>(e =>
+        {
+            e.Property(x => x.Series).HasConversion<string>();
+            e.HasOne<InvestmentAccount>().WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.Cascade);
+        });
+
         ApplyEncryption(b);
     }
 
@@ -113,4 +132,3 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, IEncryptor enc
         }
     }
 }
-

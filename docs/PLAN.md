@@ -20,7 +20,7 @@ Update this table when a phase starts/finishes (`todo` → `in progress` → `do
 | 4     | XTB import                                         | 3          | todo   |
 | 5     | GEM strategy engine                                | 3          | todo   |
 | 6     | Discord notifications                              | 5          | todo   |
-| 7     | Retirement modules (IKZE/IKE/OKI) + bonds          | 1, 2       | todo   |
+| 7     | Retirement modules (IKZE/IKE/OKI) + bonds          | 1, 2       | done   |
 | 8     | Net worth & goals                                  | 3          | todo   |
 | 9     | Retirement & tax optimization                      | 7          | todo   |
 | 10    | AI assistant (outline only – design before coding) | 9          | todo   |
