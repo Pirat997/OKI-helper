@@ -20,7 +20,11 @@ public class YahooSymbolSearch(HttpClient http, IMemoryCache cache, ILogger<Yaho
         {
             var url = $"https://query1.finance.yahoo.com/v1/finance/search?q={Uri.EscapeDataString(query)}&quotesCount=15&newsCount=0&listsCount=0";
             using var res = await http.GetAsync(url, ct);
-            if (!res.IsSuccessStatusCode) return [];
+            if (!res.IsSuccessStatusCode)
+            {
+                log.LogWarning("Symbol search for {Query} returned {Status}", query, (int)res.StatusCode);
+                return [];
+            }
             using var doc = await JsonDocument.ParseAsync(await res.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
             var list = Parse(doc.RootElement);
             cache.Set(key, list, TimeSpan.FromMinutes(10));

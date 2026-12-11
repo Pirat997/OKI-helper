@@ -104,13 +104,13 @@ builder.Services.AddHttpClient<NbpFxProvider>(c =>
     c.Timeout = TimeSpan.FromSeconds(10);
     c.DefaultRequestHeaders.UserAgent.ParseAdd("OKI-Helper/1.0");
 });
-builder.Services.AddScoped<IFxProvider, NbpFxProvider>();
+builder.Services.AddScoped<IFxProvider>(sp => sp.GetRequiredService<NbpFxProvider>());
 builder.Services.AddHttpClient<YahooSymbolSearch>(c =>
 {
     c.Timeout = TimeSpan.FromSeconds(10);
     c.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0");
 });
-builder.Services.AddScoped<ISymbolSearch, YahooSymbolSearch>();
+builder.Services.AddScoped<ISymbolSearch>(sp => sp.GetRequiredService<YahooSymbolSearch>());
 
 var app = builder.Build();
 
