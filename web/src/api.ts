@@ -43,6 +43,53 @@ export interface Dashboard {
   byAssetClass: AllocationSlice[]; byCurrency: AllocationSlice[]; byRegion: AllocationSlice[]; topMovers: PositionValuation[]
 }
 
+export type CompareEmploymentType = 'Employment' | 'SelfEmployedScale' | 'SelfEmployedLinear'
+export interface RetirementCompareRequest {
+  currentAge: number; retirementAge: number; monthlyGrossSalary: number; monthlyContribution: number
+  expectedReturn: number; employmentType: CompareEmploymentType
+  ikeYearlyCap?: number | null; ikzeYearlyCap?: number | null
+}
+export interface CompareAssumptions {
+  taxYear: number; employmentType: CompareEmploymentType; yearlyTotal: number
+  ikeYearlyCap: number; ikzeYearlyCap: number; ikeLimit: number; ikzeLimit: number; okiLimit: number; okiTaxRate: number
+  pitAllowance: number; pitThreshold: number; pitLowerRate: number; pitUpperRate: number; pitLinearRate: number
+  belkaRate: number; ikzeExitRate: number; notes: string[]
+}
+export interface CompareSplit { account: string; yearlyAmount: number }
+export interface CompareComponent {
+  account: string; yearlyAmount: number; contributions: number; taxBenefit: number; taxSavedVsBrokerage: number
+  growth: number; taxes: number; finalNet: number; effectiveReturn: number | null
+  qualified: boolean; qualifiesAtAge: number | null; exitTax: number; exitTaxIfQualified: number; earlyExitPenalty: number
+}
+export interface CompareStrategyHorizon {
+  years: number; exitAge: number; contributions: number; taxBenefit: number; taxSavedVsBrokerage: number
+  growth: number; taxes: number; finalNet: number; effectiveReturn: number | null; rank: number; components: CompareComponent[]
+}
+export interface ComparePoint { year: number; age: number; contributions: number; net: number }
+export interface CompareStrategy {
+  id: string; accounts: string[]; yearlySplit: CompareSplit[]; fillOrder: string | null
+  horizons: CompareStrategyHorizon[]; series: ComparePoint[]
+}
+export interface CompareRankEntry { id: string; rank: number; finalNet: number }
+export interface CompareDelta { versus: string; strategyId: string; difference: number; differencePercent: number | null }
+export interface CompareExplanation {
+  headline: string; yearlySplit: CompareSplit[]; deltas: CompareDelta[]; factors: string[]
+  earlyWithdrawalNotes: string[]; lines: string[]
+}
+export interface CompareRanking {
+  years: number; exitAge: number; bestId: string; bestSingleId: string; brokerageFinalNet: number
+  ranking: CompareRankEntry[]; explanation: CompareExplanation
+}
+export interface CompareEarlyExit {
+  account: string; years: number; exitAge: number; yearlyAmount: number; qualified: boolean; qualifiesAtAge: number | null
+  exitTax: number; exitTaxIfQualified: number; earlyExitPenalty: number
+}
+export interface CompareSensitivity { rate: number; isRequested: boolean; winnerId: string; values: { id: string; finalNet: number }[] }
+export interface RetirementCompareResult {
+  engineVersion: string; assumptions: CompareAssumptions; horizons: number[]; recommendedId: string; bestSingleId: string
+  strategies: CompareStrategy[]; rankings: CompareRanking[]; earlyExit: CompareEarlyExit[]; sensitivity: CompareSensitivity[]
+}
+
 const TOKEN_KEY = 'oki.auth'
 
 export const getAuth = (): Auth | null => {
@@ -126,6 +173,7 @@ export const api = {
   watchlist: () => request<WatchlistItem[]>('GET', '/api/watchlist'),
   addToWatchlist: (instrumentId: number) => request<void>('POST', `/api/watchlist/${instrumentId}`),
   removeFromWatchlist: (instrumentId: number) => request<void>('DELETE', `/api/watchlist/${instrumentId}`),
+  retirementCompare: (input: RetirementCompareRequest) =>
+    request<RetirementCompareResult>('POST', '/api/public/retirement-compare', input),
 }
-
 

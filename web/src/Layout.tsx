@@ -17,10 +17,11 @@ export default function Layout({ requireAuth = false }: { requireAuth?: boolean 
   }
   return (
     <div className="flex min-h-screen">
-      <aside className="flex w-52 shrink-0 flex-col gap-1 border-r border-line bg-surface p-3">
+      <aside className="flex w-52 shrink-0 flex-col gap-1 border-r border-line bg-surface p-3 print:hidden">
         <strong className="px-3 py-2 text-white">OKI Investments</strong>
         <nav aria-label="Main" className="flex flex-col gap-1">
           <NavLink to="/" end className={linkClass}>Market</NavLink>
+          <NavLink to="/compare" className={linkClass}>Compare</NavLink>
           {auth && <NavLink to="/dashboard" className={linkClass}>Dashboard</NavLink>}
           {auth && <NavLink to="/accounts" className={linkClass}>Accounts</NavLink>}
           {auth && <NavLink to="/retirement" className={linkClass}>Retirement</NavLink>}
@@ -38,7 +39,7 @@ export default function Layout({ requireAuth = false }: { requireAuth?: boolean 
           )}
         </div>
       </aside>
-      <main className="flex-1"><Outlet /></main>
+      <main className="min-w-0 flex-1"><Outlet /></main>
     </div>
   )
 }

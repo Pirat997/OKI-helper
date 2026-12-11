@@ -11,6 +11,7 @@ import WatchlistPage from './pages/WatchlistPage'
 import SettingsPage from './pages/SettingsPage'
 
 const RetirementPage = lazy(() => import('./pages/RetirementPage'))
+const ComparePage = lazy(() => import('./pages/ComparePage'))
 
 export default function App() {
   return (
@@ -18,6 +19,7 @@ export default function App() {
       <Route element={<Layout />}>
         <Route path="/" element={<HomePage />} />
         <Route path="/market/:symbol" element={<StockPage />} />
+        <Route path="/compare" element={<Suspense fallback={<p>Loading comparison…</p>}><ComparePage /></Suspense>} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

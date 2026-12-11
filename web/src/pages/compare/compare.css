@@ -1,0 +1,77 @@
+.compare-page .print-only {
+  display: none;
+}
+
+.compare-page .compare-fields {
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+}
+
+.compare-page .compare-fields input,
+.compare-page .compare-fields select {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+}
+
+.compare-dot {
+  background: var(--dot);
+}
+
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  body {
+    background: #fff !important;
+  }
+
+  .compare-page,
+  .compare-page * {
+    color: #111 !important;
+    background: transparent !important;
+    border-color: #bbb !important;
+    box-shadow: none !important;
+  }
+
+  .compare-page {
+    max-width: none !important;
+    padding: 0 !important;
+  }
+
+  .compare-dot {
+    background: var(--dot) !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .compare-page .no-print {
+    display: none !important;
+  }
+
+  .compare-page .print-only {
+    display: block;
+  }
+
+  .compare-page .compare-best {
+    font-weight: 700;
+    text-decoration: underline;
+  }
+
+  .compare-page section,
+  .compare-page article,
+  .compare-page table,
+  .compare-page .compare-chart {
+    break-inside: avoid;
+  }
+
+  .compare-page .recharts-text,
+  .compare-page .recharts-cartesian-axis-tick-value,
+  .compare-page .recharts-legend-item-text {
+    fill: #111 !important;
+  }
+
+  .compare-page .recharts-cartesian-grid line {
+    stroke: #ddd !important;
+  }
+}

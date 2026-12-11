@@ -22,7 +22,7 @@ Update this table when a phase starts/finishes (`todo` → `in progress` → `do
 | 6     | Discord notifications                              | 5          | todo   |
 | 7     | Retirement modules (IKZE/IKE/OKI) + bonds          | 1, 2       | done   |
 | 8     | Net worth & goals                                  | 3          | todo   |
-| 9a    | Public IKZE/IKE/OKI comparison (backend, then web) | 7          | in progress |
+| 9a    | Public IKZE/IKE/OKI comparison (backend, then web) | 7          | done |
 | 9     | Retirement & tax optimization (rest)               | 7, 9a      | todo   |
 | 10    | AI assistant (outline only – design before coding) | 9          | todo   |
 | 11    | Deployment (only when explicitly asked)            | 9          | todo   |

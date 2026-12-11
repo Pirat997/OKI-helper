@@ -59,11 +59,14 @@ tests/Oki.Api.Tests/        ApiTests.cs (auth, accounts, instruments, market, er
                             SecurityTests.cs (encryptor, roles, audit, profile, lockout, rate limit, startup), ValuationTests.cs,
                             RetirementComparisonApiTests
 web/src/
-  api.ts                    Typed fetch client, auth token in localStorage ("oki.auth"), 401 -> /login
-  App.tsx                   Routes (public vs authenticated)
+  api.ts                    Typed fetch client, auth token in localStorage ("oki.auth"), 401 -> /login; retirement comparison types/client
+  App.tsx                   Routes (public vs authenticated), including public /compare
   Layout.tsx                Sidebar layout (Tailwind utilities); Layout.test.tsx = Vitest + Testing Library example
   pages/                    HomePage, StockPage, LoginPage, DashboardPage, AccountsPage, AccountDetailPage, WatchlistPage, SettingsPage
                             RetirementPage (/retirement): contribution limits, retirement planners and treasury bond register
+                            ComparePage (/compare): public seven-strategy retirement comparison, charts, print export and account guide
+  content/retirementAccounts.ts
+                            Single source for the public IKE/IKZE/OKI guide and glossary; rates/limits come from API assumptions
   InstrumentPicker.tsx      Searchable instrument combobox (filter/sort, scrollable) used by the transaction form and the Watchlist page
   style.css                 Tailwind v4 theme tokens (dark) + legacy global stylesheet (migrate to utilities gradually)
 ```
@@ -123,7 +126,7 @@ Default market list lives in `Endpoints/MarketEndpoints.cs` (`Defaults`, with Ya
 ## 7. Status
 Done:
 - [x] Phase 7: retirement hub with configurable yearly tax rules, deposit warnings and history, after-tax projections vs brokerage, and a six-series treasury bond register with maturity/coupon calendars.
-- [x] Phase 9a backend: stateless public IKE/IKZE/OKI comparison API, configurable linear PIT rate, migration and tests; the 9a-web session remains before Phase 9a is complete.
+- [x] Phase 9a: public IKE/IKZE/OKI comparison API and web page, charts, print export, account guide and tests.
 - [x] Scaffold (API + React/TS + SQLite + tests), dark theme
 - [x] Multi-user register/login (JWT), reject tokens of deleted users
 - [x] Accounts CRUD (IKE/IKZE/OKI)
@@ -139,7 +142,7 @@ Done:
 
 ## 8. Roadmap (suggested order)
 See [docs/PLAN.md](docs/PLAN.md) for the authoritative phased plan; the list below is the original short roadmap.
-Phase 9a backend is implemented; the public comparison page, charts and PDF export remain before the phase is complete.
+Phase 9a is complete: the backend and public comparison experience are implemented.
 1. **Persisted snapshot/TWR quality:** backfill better historical data, add complete snapshot charts, and implement true time-weighted return (TWR); improve FX fallback/transaction-date FX history.
 2. **Yearly limits (implemented):** review tax-year settings annually; verify OKI legislation before relying on any scenario.
 3. **Polish treasury bonds (implemented):** manual terms and holdings; possible follow-up: historical issue terms and index feeds.
