@@ -1,6 +1,11 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Oki.Infrastructure.Persistence;
+using Oki.Infrastructure.Security;
 
 namespace Oki.Api.Tests;
 
@@ -35,6 +40,48 @@ public class TaxYearConfigTests(SecurityFactory factory) : IClassFixture<Securit
     private static JsonObject Row(JsonObject[] rows, int year) =>
         Assert.Single(rows, row => (int?)row["year"] == year);
 
+    private static void AssertEmploymentDefaults(JsonObject row)
+    {
+        Assert.Equal(0.1126m, (decimal)row["zusPensionDisabilityRate"]!);
+        Assert.Equal(0.0245m, (decimal)row["zusSicknessRate"]!);
+        Assert.Equal(282_600m, (decimal)row["zusAnnualCap"]!);
+        Assert.Equal(3_000m, (decimal)row["employmentKup"]!);
+        Assert.Equal(85_528m, (decimal)row["youngReliefLimit"]!);
+    }
+
+    private static void AssertConfig(JsonObject expected, JsonObject actual)
+    {
+        foreach (var (key, value) in expected)
+            Assert.True(JsonNode.DeepEquals(value, actual[key]), $"Unexpected value for '{key}': {actual[key]}");
+    }
+
+    [Fact]
+    public async Task Migration_backfills_custom_year_without_overwriting_existing_settings()
+    {
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlite("Data Source=:memory:").Options, new AesGcmEncryptor(Convert.ToBase64String(new byte[32])));
+        await db.Database.OpenConnectionAsync();
+        await db.GetService<IMigrator>().MigrateAsync("20261211164602_Phase9aPitLinearRate");
+        await db.Database.ExecuteSqlRawAsync(
+            """
+            INSERT INTO TaxYearConfigs (Year, IkeLimit, IkzeLimit, IkzeSelfEmployedLimit, OkiLimit,
+                PitAllowance, PitThreshold, PitLowerRate, PitUpperRate, BelkaRate, IkzeExitRate, OkiTaxRate, PitLinearRate)
+            SELECT 2035, '12345.67', IkzeLimit, IkzeSelfEmployedLimit, OkiLimit,
+                PitAllowance, PitThreshold, PitLowerRate, PitUpperRate, BelkaRate, IkzeExitRate, OkiTaxRate, '0.21'
+            FROM TaxYearConfigs WHERE Year = 2026
+            """);
+
+        await db.Database.MigrateAsync();
+        var config = await db.TaxYearConfigs.SingleAsync(c => c.Year == 2035);
+        Assert.Equal(12_345.67m, config.IkeLimit);
+        Assert.Equal(0.21m, config.PitLinearRate);
+        Assert.Equal(0.1126m, config.ZusPensionDisabilityRate);
+        Assert.Equal(0.0245m, config.ZusSicknessRate);
+        Assert.Equal(282_600m, config.ZusAnnualCap);
+        Assert.Equal(3_000m, config.EmploymentKup);
+        Assert.Equal(85_528m, config.YoungReliefLimit);
+    }
+
     [Fact]
     public async Task Regular_user_can_read_2026_seed_and_provisional_2027()
     {
@@ -51,9 +98,11 @@ public class TaxYearConfigTests(SecurityFactory factory) : IClassFixture<Securit
         Assert.Equal(0.32m, (decimal)current["pitUpperRate"]!);
         Assert.Equal(0.19m, (decimal)current["belkaRate"]!);
         Assert.Equal(0.10m, (decimal)current["ikzeExitRate"]!);
+        AssertEmploymentDefaults(current);
         var provisional = Row(rows, 2027);
         Assert.True((decimal)provisional["okiLimit"]! > 0m);
         Assert.InRange((decimal)provisional["okiTaxRate"]!, 0m, 1m);
+        AssertEmploymentDefaults(provisional);
     }
 
     [Fact]
@@ -78,14 +127,63 @@ public class TaxYearConfigTests(SecurityFactory factory) : IClassFixture<Securit
         var (admin, user) = await factory.Users.Value;
         const int year = 2029;
         Assert.DoesNotContain(await ListAsync(admin), row => (int?)row["year"] == year);
-        foreach (var config in new[] { Config(year), Config(year, revised: true) })
+        using var legacyResponse = await admin.PutAsJsonAsync(AdminUrl(year), Config(year));
+        legacyResponse.EnsureSuccessStatusCode();
+        var inserted = Row(await ListAsync(user), year);
+        AssertEmploymentDefaults(inserted);
+        Assert.Equal(0.19m, (decimal)inserted["pitLinearRate"]!);
+
+        var revised = Config(year, revised: true);
+        revised["pitLinearRate"] = 0.21m;
+        revised["zusPensionDisabilityRate"] = 0.10m;
+        revised["zusSicknessRate"] = 0.02m;
+        revised["zusAnnualCap"] = 310_000m;
+        revised["employmentKup"] = 4_000m;
+        revised["youngReliefLimit"] = 90_000m;
+        using var response = await admin.PutAsJsonAsync(AdminUrl(year), revised);
+        response.EnsureSuccessStatusCode();
+        AssertConfig(revised, Row(await ListAsync(user), year));
+    }
+
+    [Fact]
+    public async Task Legacy_update_preserves_custom_settings_and_explicit_zero_replaces_them()
+    {
+        var (admin, user) = await factory.Users.Value;
+        const int year = 2034;
+        var optional = new JsonObject
         {
-            using var response = await admin.PutAsJsonAsync(AdminUrl(year), config);
-            response.EnsureSuccessStatusCode();
-            var actual = Row(await ListAsync(user), year);
-            foreach (var (key, value) in config)
-                Assert.True(JsonNode.DeepEquals(value, actual[key]), $"Unexpected value for '{key}': {actual[key]}");
-        }
+            ["pitLinearRate"] = 0.21m,
+            ["zusPensionDisabilityRate"] = 0.10m,
+            ["zusSicknessRate"] = 0.20m,
+            ["zusAnnualCap"] = 310_000m,
+            ["employmentKup"] = 4_000m,
+            ["youngReliefLimit"] = 90_000m
+        };
+        var initial = Config(year);
+        foreach (var (key, value) in optional)
+            initial[key] = value!.DeepClone();
+        using var setup = await admin.PutAsJsonAsync(AdminUrl(year), initial);
+        setup.EnsureSuccessStatusCode();
+
+        var legacy = Config(year, revised: true);
+        using var legacyUpdate = await admin.PutAsJsonAsync(AdminUrl(year), legacy);
+        legacyUpdate.EnsureSuccessStatusCode();
+        var saved = (await legacyUpdate.Content.ReadFromJsonAsync<JsonObject>())!;
+        AssertConfig(legacy, saved);
+        AssertConfig(optional, saved);
+        Assert.True(JsonNode.DeepEquals(saved, Row(await ListAsync(user), year)));
+
+        // The submitted pension rate only fails when validated against the stored sickness rate.
+        legacy["zusPensionDisabilityRate"] = 0.85m;
+        using var invalid = await admin.PutAsJsonAsync(AdminUrl(year), legacy);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.True(JsonNode.DeepEquals(saved, Row(await ListAsync(user), year)));
+
+        foreach (var (key, _) in optional)
+            legacy[key] = 0m;
+        using var zeroUpdate = await admin.PutAsJsonAsync(AdminUrl(year), legacy);
+        zeroUpdate.EnsureSuccessStatusCode();
+        AssertConfig(legacy, Row(await ListAsync(user), year));
     }
 
     public static TheoryData<string, decimal> InvalidUpdates()
@@ -95,13 +193,14 @@ public class TaxYearConfigTests(SecurityFactory factory) : IClassFixture<Securit
             { "year", 2032 }, { "pitAllowance", -1 }, { "pitThreshold", -1 },
             { "pitThreshold", 34_999 } // Revised allowance is 35,000.
         };
-        foreach (var limit in new[] { "ikeLimit", "ikzeLimit", "ikzeSelfEmployedLimit", "okiLimit" })
+        foreach (var limit in new[] { "ikeLimit", "ikzeLimit", "ikzeSelfEmployedLimit", "okiLimit", "zusAnnualCap", "employmentKup", "youngReliefLimit" })
             cases.Add(limit, -1);
-        foreach (var rate in new[] { "pitLowerRate", "pitUpperRate", "belkaRate", "ikzeExitRate", "okiTaxRate" })
+        foreach (var rate in new[] { "pitLowerRate", "pitUpperRate", "pitLinearRate", "belkaRate", "ikzeExitRate", "okiTaxRate", "zusPensionDisabilityRate", "zusSicknessRate" })
         {
             cases.Add(rate, -0.01m);
             cases.Add(rate, 1.01m);
         }
+        cases.Add("zusPensionDisabilityRate", 0.99m); // With default sickness rate the sum exceeds 1.
         return cases;
     }
 
@@ -125,15 +224,29 @@ public class TaxYearConfigTests(SecurityFactory factory) : IClassFixture<Securit
         Assert.DoesNotContain(after, row => (int?)row["year"] == 2032);
     }
 
-    [Fact]
-    public async Task Admin_cannot_insert_an_incomplete_config()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Admin_cannot_save_an_incomplete_config(bool existing)
     {
         var (admin, user) = await factory.Users.Value;
-        const int year = 2033;
-        var config = Config(year);
+        var year = existing ? 2036 : 2033;
+        JsonObject? before = null;
+        if (existing)
+        {
+            using var setup = await admin.PutAsJsonAsync(AdminUrl(year), Config(year));
+            setup.EnsureSuccessStatusCode();
+            before = Row(await ListAsync(user), year);
+        }
+
+        var config = Config(year, revised: true);
         config.Remove("okiLimit"); // Missing is not the same as an explicit zero limit.
         using var response = await admin.PutAsJsonAsync(AdminUrl(year), config);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.DoesNotContain(await ListAsync(user), row => (int?)row["year"] == year);
+        var after = await ListAsync(user);
+        if (existing)
+            Assert.True(JsonNode.DeepEquals(before, Row(after, year)));
+        else
+            Assert.DoesNotContain(after, row => (int?)row["year"] == year);
     }
 }

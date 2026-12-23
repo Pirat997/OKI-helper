@@ -18,6 +18,13 @@ public class RetirementProjectionTests
     private static ProjectionResult Project(RetirementWrapper wrapper, ProjectionInput input) =>
         RetirementProjection.Calculate(wrapper, input, Rules(input.Year));
 
+    [Fact]
+    public void Phase_7_linear_refund_remains_uncapped_by_salary()
+    {
+        var result = Project(RetirementWrapper.IKZE, Plan with { AnnualGrossSalary = 900m, LinearTax = true });
+        Assert.Equal(380m, result.FirstYearRefund); // 19% of the full 2,000 contribution.
+    }
+
     [Theory]
     [InlineData(RetirementWrapper.IKE, 15, 2027)]
     [InlineData(RetirementWrapper.IKZE, 15, 2027)]

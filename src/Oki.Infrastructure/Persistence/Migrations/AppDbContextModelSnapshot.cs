@@ -242,6 +242,81 @@ namespace Oki.Infrastructure.Persistence.Migrations
                     b.ToTable("FxRates");
                 });
 
+            modelBuilder.Entity("Oki.Domain.GemConfig", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("BondsInstrumentId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("EquityExUsInstrumentId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("EquityUsInstrumentId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("LookbackMonths")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("RebalanceDay")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("SkipMostRecentMonth")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId")
+                        .IsUnique();
+
+                    b.ToTable("GemConfigs");
+                });
+
+            modelBuilder.Entity("Oki.Domain.GemSignal", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("BondsReturn")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EngineVersion")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("EquityExUsReturn")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("EquityUsReturn")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Signal")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Date")
+                        .IsUnique();
+
+                    b.ToTable("GemSignals");
+                });
+
             modelBuilder.Entity("Oki.Domain.Instrument", b =>
                 {
                     b.Property<int>("Id")
@@ -405,6 +480,9 @@ namespace Oki.Infrastructure.Persistence.Migrations
                     b.Property<decimal>("BelkaRate")
                         .HasColumnType("TEXT");
 
+                    b.Property<decimal>("EmploymentKup")
+                        .HasColumnType("TEXT");
+
                     b.Property<decimal>("IkeLimit")
                         .HasColumnType("TEXT");
 
@@ -438,6 +516,18 @@ namespace Oki.Infrastructure.Persistence.Migrations
                     b.Property<decimal>("PitUpperRate")
                         .HasColumnType("TEXT");
 
+                    b.Property<decimal>("YoungReliefLimit")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("ZusAnnualCap")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("ZusPensionDisabilityRate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("ZusSicknessRate")
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Year");
 
                     b.ToTable("TaxYearConfigs");
@@ -447,6 +537,7 @@ namespace Oki.Infrastructure.Persistence.Migrations
                         {
                             Year = 2026,
                             BelkaRate = 0.19m,
+                            EmploymentKup = 3000m,
                             IkeLimit = 28260m,
                             IkzeExitRate = 0.10m,
                             IkzeLimit = 11304m,
@@ -457,12 +548,17 @@ namespace Oki.Infrastructure.Persistence.Migrations
                             PitLinearRate = 0.19m,
                             PitLowerRate = 0.12m,
                             PitThreshold = 120000m,
-                            PitUpperRate = 0.32m
+                            PitUpperRate = 0.32m,
+                            YoungReliefLimit = 85528m,
+                            ZusAnnualCap = 282600m,
+                            ZusPensionDisabilityRate = 0.1126m,
+                            ZusSicknessRate = 0.0245m
                         },
                         new
                         {
                             Year = 2027,
                             BelkaRate = 0.19m,
+                            EmploymentKup = 3000m,
                             IkeLimit = 28260m,
                             IkzeExitRate = 0.10m,
                             IkzeLimit = 11304m,
@@ -473,7 +569,11 @@ namespace Oki.Infrastructure.Persistence.Migrations
                             PitLinearRate = 0.19m,
                             PitLowerRate = 0.12m,
                             PitThreshold = 120000m,
-                            PitUpperRate = 0.32m
+                            PitUpperRate = 0.32m,
+                            YoungReliefLimit = 85528m,
+                            ZusAnnualCap = 282600m,
+                            ZusPensionDisabilityRate = 0.1126m,
+                            ZusSicknessRate = 0.0245m
                         });
                 });
 
@@ -748,6 +848,24 @@ namespace Oki.Infrastructure.Persistence.Migrations
                 });
 
             modelBuilder.Entity("Oki.Domain.CalculationRun", b =>
+                {
+                    b.HasOne("Oki.Infrastructure.Persistence.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Oki.Domain.GemConfig", b =>
+                {
+                    b.HasOne("Oki.Infrastructure.Persistence.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Oki.Domain.GemSignal", b =>
                 {
                     b.HasOne("Oki.Infrastructure.Persistence.AppUser", null)
                         .WithMany()

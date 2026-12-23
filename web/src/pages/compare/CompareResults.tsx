@@ -1,234 +1,292 @@
-import { useState, type CSSProperties, type ReactNode } from 'react'
-import type { CompareAssumptions, CompareStrategy, RetirementCompareResult } from '../../api'
-import { displayName, findStrategy, headlineStrategies, horizonLabel, isEarlyTaxed, retirementHorizon } from './model'
-import { pct, pct1, pln, splitText, strategyColor, strategyLabel } from './format'
-import Term from './Term'
+import { Fragment, type ReactNode, type Ref } from 'react'
+import type { CompareOptionId, CompareRefundMode, ComparisonAssumptions, ComparisonOption, ComparisonRecommendation, ComparisonResult } from '../../api'
+import { EarlyWithdrawalPreview } from './EarlyWithdrawalPanel'
+import { OPTION_IDS, OPTION_NAMES as optionNames, REFUND_LABELS, REFUND_MODES, percent, pln, sameMoney, signedPercent, signedPln, splitLabel } from './format'
+import { combinedAlias, compareDecision, strategyLabel, usesIkeForRefunds } from './strategies'
 
-const TOL_MONEY = 0.5
-const TOL_RATE = 1e-6
-
-// Indexes holding the best (highest) value; none when every value is equal so ties don't look like wins.
-function bestIndexes(values: (number | null)[], tol: number): Set<number> {
-  const nums = values.filter((v): v is number => v != null)
-  if (nums.length < 2) return new Set()
-  const max = Math.max(...nums)
-  if (nums.every(v => max - v <= tol)) return new Set()
-  return new Set(values.flatMap((v, i) => (v != null && max - v <= tol ? [i] : [])))
+function strategyReasons(id: CompareOptionId, option: ComparisonOption, assumptions: ComparisonAssumptions) {
+  const last = option.years.at(-1)
+  const { ike, ikze, brokerage } = option.yearlySplit
+  const reasons: string[] = []
+  if (id === 'Both') {
+    const capped = [ike > 0 && ike === assumptions.ikeLimit ? `IKE ${pln(ike)}` : '',
+      ikze > 0 && ikze === assumptions.ikzeLimit ? `IKZE ${pln(ikze)}` : ''].filter(Boolean)
+    const limits = capped.length > 0
+      ? `This split fills the annual ${capped.length === 2 ? 'limits' : 'limit'} for ${new Intl.ListFormat('en').format(capped)}.`
+      : 'This split uses room under both annual account limits.'
+    reasons.push(`${limits} ${brokerage > 0
+      ? `${pln(brokerage)} of your annual budget goes to taxable brokerage.`
+      : 'None of your own deposits spill into taxable brokerage.'}`)
+  }
+  if (last && (ike > 0 || option.years.some(year => year.refundToIke > 0))) {
+    reasons.push(last.ikeQualified
+      ? 'IKE gives no up-front PIT deduction, but its gains are tax-free at this qualifying withdrawal.'
+      : 'IKE gives no up-front PIT deduction, and its gains are still taxable at this modeled exit.')
+  }
+  if (ikze > 0 && last) {
+    const refund = option.years[0].refund
+    const refundText = refund > 0
+      ? `IKZE generates ${pln(refund)} in first-year PIT savings${option.refundMode === 'Spent' ? ', excluded from the result when spent' : ''}.`
+      : 'IKZE generates no first-year PIT savings in this projection.'
+    const taxText = last.ikzeQualified
+      ? `The qualifying IKZE withdrawal is taxed at ${percent(assumptions.ikzeExitRate)} on the full IKZE balance.`
+      : 'The model applies PIT-scale tax to the early IKZE withdrawal.'
+    reasons.push(`${refundText} ${taxText}`)
+  }
+  return reasons
 }
 
-const Dot = ({ id }: { id: string }) => (
-  <span aria-hidden className="compare-dot mr-1 inline-block h-2.5 w-2.5 rounded-full align-baseline" style={{ '--dot': strategyColor(id) } as CSSProperties} />
-)
-const bestCell = 'bg-emerald-900/40 font-semibold text-emerald-300 compare-best'
+function BudgetAllocation({ split }: { split: ComparisonOption['yearlySplit'] }) {
+  const allocations = [
+    { account: 'IKE', amount: split.ike }, { account: 'IKZE', amount: split.ikze },
+    { account: 'Taxable brokerage', amount: split.brokerage },
+  ].filter(({ amount }) => amount > 0)
+  return <dl className="compare-allocation">
+    {allocations.map(({ account, amount }) => <div key={account}>
+      <dt>{account}</dt><dd><strong>{pln(amount / 12)}</strong> / month</dd>
+      <dd className="muted">{pln(amount)} / year</dd>
+    </div>)}
+  </dl>
+}
 
-export function Hero({ result }: { result: RetirementCompareResult }) {
-  const rec = findStrategy(result, result.recommendedId)
-  const best = findStrategy(result, result.bestSingleId)
-  const ranking = result.rankings[result.rankings.length - 1]
-  if (!rec || !ranking) return null
-  const h = retirementHorizon(rec)
-  const deltaOf = (versus: string) => ranking.explanation.deltas.find(d => d.versus === versus)
-  const second = deltaOf('second')
-  const brokerage = deltaOf('brokerage')
-  const bestSingleDiff = best ? h.finalNet - retirementHorizon(best).finalNet : null
-  const recIsSingle = rec.id === result.bestSingleId
-  const extra = (d: number) => (Math.abs(d) < 1 ? 'No difference' : `${d > 0 ? '+' : ''}${pln(d)}`)
-
+export function Hero({ result, decision, exitAge, refundControl, headingRef }: {
+  result: ComparisonResult; decision: NonNullable<ReturnType<typeof compareDecision>>; exitAge: number; refundControl: ReactNode
+  headingRef: Ref<HTMLHeadingElement>
+}) {
+  const { single, other, combined, funded, brokerage, noPlanBeatsBrokerage } = decision
+  const name = strategyLabel(single)
+  const tied = sameMoney(single.net, other.net)
+  const { assumptions, brokerageNet } = result
+  const limit = single.id === 'IKE' ? assumptions.ikeLimit : assumptions.ikzeLimit
+  const overflow = single.yearlySplit.brokerage
+  const otherHasRoom = other.yearlySplit.ike > 0 || other.yearlySplit.ikze > 0
+  const title = !funded ? 'No contribution room in IKE or IKZE' : `Best account for your own deposits: ${name}`
+  const reason = !funded ? 'Neither account accepts modeled deposits with these annual limits.'
+    : !otherHasRoom ? `${other.id} has no modeled contribution room and projects ${pln(other.net)} after tax.`
+    : tied ? `${name} and ${strategyLabel(other)} are effectively tied at this age (${pln(other.net)} for ${strategyLabel(other)}).`
+    : `${name} is projected to leave you ${pln(single.net - other.net)} more after tax than ${strategyLabel(other)} (${pln(other.net)}).`
   return (
-    <section className="card" aria-labelledby="hero-title">
-      <p className="muted">Recommended for you</p>
-      <h3 id="hero-title" className="flex items-center">
-        <Dot id={rec.id} />{strategyLabel(rec.id)}
-      </h3>
-      <p>
-        Yearly split: <strong>{splitText(rec.yearlySplit)}</strong>
-        {rec.fillOrder ? <span className="muted"> ({rec.fillOrder})</span> : null}
-      </p>
-      <p>
-        After {h.years} years (age {h.exitAge}) you would have <strong>{pln(h.finalNet)}</strong> after tax, from {pln(h.contributions)} of your own money.
-      </p>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="rounded border border-line p-3">
-          <div className="muted">Extra vs #2{second ? ` (${strategyLabel(second.strategyId)})` : ''}</div>
-          <strong>{second ? extra(second.difference) : '—'}</strong>
-          {second?.differencePercent != null && <small className="muted"> {pct1(second.differencePercent / 100)}</small>}
+    <section className="card compare-answer" id="comparison-results" aria-labelledby="compare-answer">
+      <div className="compare-answer-header">
+        <div>
+          <p className="compare-kicker" role="status">Recommendation · {REFUND_LABELS[single.refundMode]}</p>
+          <h3 id="compare-answer" ref={headingRef} tabIndex={-1}>{title}</h3>
+          <p className="muted">Based on your inputs and a withdrawal at age {exitAge}.</p>
         </div>
-        <div className="rounded border border-line p-3">
-          <div className="muted">Extra vs best single account{best ? ` (${best.id})` : ''}</div>
-          <strong>{recIsSingle ? 'It is the best single account' : bestSingleDiff != null ? extra(bestSingleDiff) : '—'}</strong>
+        {refundControl}
+      </div>
+      <dl className="compare-metrics">
+        <div className="compare-metric compare-metric-primary">
+          <dt>Projected after-tax value at age {exitAge}</dt>
+          <dd>{pln(single.net)}</dd>
         </div>
-        <div className="rounded border border-line p-3">
-          <div className="muted">Extra vs plain brokerage</div>
-          <strong>{brokerage ? extra(brokerage.difference) : '—'}</strong>
-          {brokerage?.differencePercent != null && <small className="muted"> {pct1(brokerage.differencePercent / 100)}</small>}
+        <div className="compare-metric">
+          <dt>Same budget in taxable brokerage</dt>
+          <dd>{pln(brokerageNet)}</dd>
+        </div>
+        <div className="compare-metric">
+          <dt>Difference vs taxable brokerage</dt>
+          <dd>{signedPln(brokerage === 'tie' ? 0 : single.net - brokerageNet)}</dd>
+        </div>
+      </dl>
+      <div className="compare-plan">
+        <div>
+          <h4>Where your own budget goes</h4>
+          <BudgetAllocation split={single.yearlySplit} />
+          {funded && <p>The annual {single.id} limit is {pln(limit)}. {overflow > 0
+            ? <>Your {pln(assumptions.yearlyBudget)} annual budget <strong>exceeds this limit</strong>; the remaining {pln(overflow)} per year goes to taxable brokerage.</>
+            : 'Your own deposits fit within it, so none of your budget goes to taxable brokerage.'}</p>}
+          {usesIkeForRefunds(single) && <p>Your own savings go to IKZE and any brokerage overflow. You would also need an IKE to invest eligible refunds there. If you want to open only one account, choose a different refund destination to compare that approach.</p>}
+        </div>
+        <div>
+          <h4>Why this recommendation?</h4>
+          <p>{reason}</p>
+          {brokerage !== 'behind' && <p>{!funded ? 'The full budget goes to taxable brokerage.'
+            : brokerage === 'ahead' ? `Taxable brokerage comes out ahead of this ${single.id} plan by ${pln(brokerageNet - single.net)}, without opening a retirement account.`
+              : `Taxable brokerage effectively ties this ${single.id} plan after tax, without opening a retirement account.`}
+            {combined ? ' The optional split below still beats brokerage.'
+              : funded && noPlanBeatsBrokerage && ' No modeled account plan materially beats brokerage.'}</p>}
+          {strategyReasons(single.id, single, assumptions).map(text => <p key={text}>{text}</p>)}
         </div>
       </div>
-      {!recIsSingle && best && (
-        <p className="muted">Best single account: {best.id} with {pln(retirementHorizon(best).finalNet)} at retirement.</p>
-      )}
+      {combined && <details className="compare-year-details" key={single.refundMode}>
+        <summary>Optional: split your budget between IKE and IKZE</summary>
+        <p>Projected after-tax value: <strong>{pln(combined.net)}</strong> at age {exitAge}. That is{' '}
+          <strong>{pln(combined.net - single.net)} more than the {name} plan</strong> and {pln(combined.net - brokerageNet)} more than taxable brokerage.</p>
+        <BudgetAllocation split={combined.yearlySplit} />
+        <p>{overflow > 0
+          ? `Using the other wrapper lets you invest ${pln(overflow - combined.yearlySplit.brokerage)} per year that would otherwise go to brokerage after reaching the ${pln(limit)} annual ${single.id} limit.`
+          : `Your budget fits within the annual ${single.id} limit. The improvement comes from how the model combines IKE's tax treatment and IKZE's tax savings and withdrawal treatment, not from making room for more deposits.`}</p>
+        {strategyReasons('Both', combined, assumptions).map(text => <p key={text}>{text}</p>)}
+      </details>}
+      {funded && <EarlyWithdrawalPreview rows={result.earlyExit} strategy={single} strategyName={name} exitAge={exitAge} />}
+      <a className="no-print" href="#comparison-details">See the detailed numbers</a>
     </section>
   )
 }
 
-function Cell({ s, i, text, best }: { s: CompareStrategy; i?: number; text: string; best: boolean }) {
-  const early = i != null && isEarlyTaxed(s.horizons[i])
+export function NumbersBreakdown({ result, refundMode, modelRecommendation }: {
+  result: ComparisonResult; refundMode: CompareRefundMode; modelRecommendation?: ComparisonRecommendation
+}) {
+  const options = result.options.filter(option => option.refundMode === refundMode)
+  const selected = options.find(option => option.id === modelRecommendation?.id)
+  const rows: { label: string; value: (option: ComparisonOption) => ReactNode }[] = [
+    { label: 'Your total deposits', value: option => pln(option.contributions) },
+    { label: 'Your planned IKZE deposits per year (excluding refunds)', value: option => pln(option.yearlySplit.ikze) },
+    { label: 'First-year estimated taxable income', value: option => option.years[0] ? pln(option.years[0].taxableIncome) : '—' },
+    { label: 'First-year IKZE tax saving', value: option => option.years[0] ? pln(option.years[0].refund) : '—' },
+    { label: 'Total IKZE tax saving', value: option => pln(option.totalRefunds) },
+    { label: 'Refunds invested in IKE', value: option => pln(option.years.reduce((sum, year) => sum + year.refundToIke, 0)) },
+    { label: 'Refunds invested in IKZE', value: option => pln(option.years.reduce((sum, year) => sum + year.refundToIkze, 0)) },
+    { label: 'Total IKZE deposits (including refunds)', value: option => pln(option.years.reduce((sum, year) => sum + year.ikzeContribution, 0)) },
+    { label: 'Refunds invested in brokerage', value: option => pln(option.years.reduce((sum, year) => sum + year.refundToBrokerage, 0)) },
+    { label: 'Final refund still due', value: option => pln(option.years.at(-1)?.refundReceivable ?? 0) },
+    { label: 'IKE withdrawal tax', value: option => pln(option.years.at(-1)?.ikeExitTax ?? 0) },
+    { label: 'IKZE withdrawal tax', value: option => pln(option.years.at(-1)?.ikzeExitTax ?? 0) },
+    { label: 'Brokerage tax within this option', value: option => pln(option.years.at(-1)?.brokerageExitTax ?? 0) },
+    { label: 'After-tax value at retirement', value: option => pln(option.net) },
+    { label: 'Difference vs all-brokerage baseline', value: option => <BrokerageDifference amount={option.vsBrokerage} /> },
+    { label: 'Effective annual return (XIRR)', value: option => percent(option.effectiveReturn) },
+  ]
   return (
-    <td className={best ? bestCell : undefined}>
-      {text}
-      {early && <small className="ml-1 text-red-400" title="At least one account is taxed as an early withdrawal at this horizon">early – taxed</small>}
+    <section className="card" aria-labelledby="breakdown-title">
+      <h4 id="breakdown-title">Taxes, refunds and final balances</h4>
+      <p className="muted">
+        {REFUND_LABELS[refundMode]}. The all-brokerage baseline ends at {pln(result.brokerageNet)} ({percent(result.brokerageEffectiveReturn)} effective annual return).
+        Refund amounts invested are totals through retirement and exclude the final refund still due, which counts toward net value only if retained.
+      </p>
+      <div className="compare-table-wrap">
+        <table aria-labelledby="breakdown-title">
+          <thead><tr><th scope="col">At your selected retirement age</th>{options.map(option => {
+            const alias = combinedAlias(option, options)
+            return <th key={option.id} scope="col" className="num">{optionNames[option.id]}{option === selected ? ' · Best account option' : ''}
+              {alias && ` · Same as ${alias.id}`}</th>
+          })}</tr></thead>
+          <tbody>{rows.map(({ label, value }) => <tr key={label}>
+            <th scope="row">{label}</th>
+            {options.map(option => <td className="num compare-number" key={option.id}>{value(option)}</td>)}
+          </tr>)}</tbody>
+        </table>
+      </div>
+      {selected && selected.years.length > 0 && <details className="compare-year-details">
+        <summary>Year-by-year figures: {optionNames[selected.id]}</summary>
+        <p className="muted">Each row shows total deposits to date, the estimated refund generated that year, and the after-tax value if you withdrew at that age.</p>
+        <div className="compare-table-wrap">
+          <table aria-label={`Year-by-year figures for ${optionNames[selected.id]}`}>
+            <thead><tr>{['Contribution year', 'Exit age', 'Deposits to date', 'Yearly IKZE refund', 'After-tax value', 'All-brokerage value'].map(label =>
+              <th key={label} scope="col" className="num">{label}</th>,
+            )}</tr></thead>
+            <tbody>{selected.years.map(year => <tr key={year.year}>
+              <th className="num" scope="row">{year.year}</th><td className="num">{year.age}</td>
+              {[year.contributions, year.refund, year.net, year.brokerageNet].map((amount, index) =>
+                <td className="num compare-number" key={index}>{pln(amount)}</td>,
+              )}
+            </tr>)}</tbody>
+          </table>
+        </div>
+      </details>}
+      {selected && modelRecommendation && <details className="compare-year-details">
+        <summary>Tax and withdrawal notes for the model-ranked account plan: {strategyLabel(selected)}</summary>
+        <ul className="list-disc pl-5">{modelRecommendation.factors.map(factor => <li key={factor}>{factor}</li>)}</ul>
+      </details>}
+    </section>
+  )
+}
+function BrokerageDifference({ amount, relative }: { amount: number; relative?: number | null }) {
+  // Don't show a signed zero or assign it a gain/loss color when the change rounds to zero.
+  if (Math.abs(amount) < 0.005) return <span className="compare-delta-neutral">No difference</span>
+  return <span className={amount > 0 ? 'compare-delta-positive' : 'compare-delta-negative'}>
+    {signedPln(amount)}{relative != null && ` (${signedPercent(Math.abs(relative) < 0.005 ? 0 : relative)})`}
+  </span>
+}
+
+function OptionCell({ option, badge, alias }: { option?: ComparisonOption; badge?: string; alias?: CompareOptionId }) {
+  if (!option) return <td>—</td>
+  return (
+    <td className={badge ? 'compare-best' : undefined}>
+      <strong>{pln(option.net)}</strong>{badge && ` · ${badge}`}
+      <div><BrokerageDifference amount={option.vsBrokerage} relative={option.vsBrokeragePercent} /> vs brokerage</div>
+      <div className="muted">{splitLabel(option.yearlySplit)}</div>
+      {option.fillOrder && <div className="muted">{option.fillOrder}</div>}
+      {alias && <div className="muted">Same strategy as {alias}</div>}
+      <div>Tax saving: {pln(option.totalRefunds)} · XIRR: {percent(option.effectiveReturn)}</div>
     </td>
   )
 }
 
-export function ComparisonTable({ result }: { result: RetirementCompareResult }) {
-  const [showAll, setShowAll] = useState(false)
-  const columns = showAll ? result.strategies : headlineStrategies(result)
-  const last = result.horizons.length - 1
-  const a = result.assumptions
+export function ComparisonTable({ result }: { result: ComparisonResult }) {
+  const decisions = REFUND_MODES.map(mode => compareDecision(result, mode))
+  return (
+    <section className="card" aria-labelledby="options-title">
+      <h3 id="options-title">Compare net retirement outcomes</h3>
+      <p className="muted">
+        Budget above account limits goes to taxable brokerage. The split shows your own deposits; refunds are separate.
+        Refunds directed to IKE or IKZE use room left after your own deposits; any excess goes to brokerage.
+        Spent refunds are reported as tax savings, but are not part of the net withdrawal amount or investment earnings.
+      </p>
+      <div className="compare-table-wrap">
+        <table aria-labelledby="options-title">
+          <thead><tr><th scope="col">Option</th>{REFUND_MODES.map(mode => <th key={mode} scope="col">{REFUND_LABELS[mode]}</th>)}</tr></thead>
+          <tbody>{OPTION_IDS.map(id => (
+            <tr key={id}>
+              <th scope="row">{optionNames[id]}</th>
+              {REFUND_MODES.map((mode, index) => {
+                const option = result.options.find(option => option.id === id && option.refundMode === mode)
+                const decision = decisions[index]
+                return <OptionCell key={mode} option={option} alias={option && combinedAlias(option, result.options)?.id}
+                  badge={decision?.funded && decision.single.id === id ? 'Best account for own deposits'
+                    : decision?.combined?.id === id ? 'Optional split' : undefined} />
+              })}
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
+      <p className="muted">Tax saving is the total generated by IKZE, including any final refund still due. XIRR is the money-weighted effective annual return.</p>
+    </section>
+  )
+}
 
-  const rows: { key: string; label: ReactNode; values: (s: CompareStrategy) => number | null; fmt: (n: number | null) => string; tol: number; horizon?: number; highlight: boolean }[] = [
-    { key: 'contributions', label: 'Contributions', values: s => retirementHorizon(s).contributions, fmt: pln, tol: TOL_MONEY, highlight: false },
-    { key: 'tax-benefit', label: <Term id="refund" assumptions={a}>Tax benefits</Term>, values: s => retirementHorizon(s).taxBenefit, fmt: pln, tol: TOL_MONEY, highlight: true },
-    ...result.horizons.map((years, i) => {
-      const exitAge = columns[0].horizons[i].exitAge
-      return {
-        key: `value-${years}`,
-        label: i === last ? `Value at retirement (age ${exitAge})` : `Value after ${years} years (age ${exitAge})`,
-        values: (s: CompareStrategy) => s.horizons[i].finalNet,
-        fmt: pln,
-        tol: TOL_MONEY,
-        horizon: i,
-        highlight: true,
-      }
-    }),
-    { key: 'effective-return', label: <Term id="effective-return" assumptions={a}>Effective return</Term>, values: s => retirementHorizon(s).effectiveReturn, fmt: pct, tol: TOL_RATE, highlight: true },
+export function SensitivityTable({ result, refundMode }: { result: ComparisonResult; refundMode: CompareRefundMode }) {
+  return (
+    <section className="card" aria-labelledby="return-sensitivity-title">
+      <h3 id="return-sensitivity-title">Return sensitivity</h3>
+      <p className="muted">{REFUND_LABELS[refundMode]}. Net at retirement under different annual returns.</p>
+      <div className="compare-table-wrap">
+        <table aria-labelledby="return-sensitivity-title">
+          <thead><tr><th scope="col">Annual return</th>{OPTION_IDS.map(id => <th key={id} scope="col">{id}</th>)}<th scope="col">Brokerage</th></tr></thead>
+          <tbody>{result.returnSensitivity.map(row => (
+            <tr key={row.rate}>
+              <th scope="row">{percent(row.rate)}{row.isRequested && ' (your rate)'}</th>
+              {OPTION_IDS.map(id => {
+                const value = row.values.find(value => value.id === id && value.refundMode === refundMode)
+                return <td key={id}>{value ? pln(value.net) : '—'}</td>
+              })}
+              <td>{pln(row.brokerageNet)}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
+export function Assumptions({ assumptions: a, engineVersion }: { assumptions: ComparisonAssumptions; engineVersion: string }) {
+  const rows = [
+    ['Tax year used', String(a.taxYear)], ['Annual budget', pln(a.yearlyBudget)],
+    ['Annual IKE / IKZE limits', `${pln(a.ikeLimit)} / ${pln(a.ikzeLimit)}`],
+    ['PIT scale', `${percent(a.pitLowerRate)} / ${percent(a.pitUpperRate)}; upper bracket from ${pln(a.pitThreshold)} taxable income`],
+    ['Tax-free allowance', pln(a.pitAllowance)], ['Linear PIT', percent(a.pitLinearRate)],
+    ['Belka tax', percent(a.belkaRate)], ['Qualified IKZE exit tax', percent(a.ikzeExitRate)],
   ]
-
-  return (
-    <section className="card" aria-labelledby="table-title">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 id="table-title">Comparison</h4>
-        <label className="no-print flex items-center gap-2">
-          <input type="checkbox" checked={showAll} onChange={e => setShowAll(e.target.checked)} /> Show all 7 strategies
-        </label>
-      </div>
-      <div className="overflow-x-auto">
-        <table aria-label="Strategy comparison">
-          <thead>
-            <tr>
-              <th scope="col"><span className="sr-only">Metric</span></th>
-              {columns.map(s => <th scope="col" key={s.id}><Dot id={s.id} />{displayName(result, s.id)}</th>)}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map(row => {
-              const vals = columns.map(row.values)
-              const best = row.highlight ? bestIndexes(vals, row.tol) : new Set<number>()
-              return (
-                <tr key={row.key}>
-                  <th scope="row">{row.label}</th>
-                  {columns.map((s, i) => <Cell key={s.id} s={s} i={row.horizon} text={row.fmt(vals[i])} best={best.has(i)} />)}
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
-      <p className="muted">Best value in each row is highlighted. ★ marks the recommended strategy. All strategies invest the same yearly total.</p>
-    </section>
-  )
-}
-
-export function RankedStrategies({ result }: { result: RetirementCompareResult }) {
-  const [index, setIndex] = useState(result.rankings.length - 1)
-  const ranking = result.rankings[Math.min(index, result.rankings.length - 1)]
-  const { explanation } = ranking
-  const top = ranking.ranking[0]?.finalNet ?? 0
-  const lines = [...new Set(explanation.lines.filter(l => l !== explanation.headline))]
-  const extraFactors = explanation.factors.filter(f => !explanation.lines.includes(f))
-  const extraNotes = explanation.earlyWithdrawalNotes.filter(n => !explanation.lines.includes(n))
-
-  return (
-    <section className="card" aria-labelledby="ranking-title">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 id="ranking-title">All 7 strategies, ranked</h4>
-        <label className="no-print flex items-center gap-2">Horizon
-          <select value={index} onChange={e => setIndex(Number(e.target.value))}>
-            {result.rankings.map((r, i) => (
-              <option key={r.years} value={i}>{horizonLabel(r.years, r.exitAge, i === result.rankings.length - 1)}</option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <p className="muted print-only">Horizon: {horizonLabel(ranking.years, ranking.exitAge, index === result.rankings.length - 1)}</p>
-      <ol aria-label="Ranking">
-        {ranking.ranking.map(r => (
-          <li key={r.id} className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line py-1">
-            <span><strong>{r.rank}.</strong> <Dot id={r.id} />{strategyLabel(r.id)}{r.id === result.recommendedId ? ' ★' : ''}</span>
-            <span>{pln(r.finalNet)} <small className="muted">{r.rank === 1 ? 'best' : pln(r.finalNet - top)}</small></span>
-          </li>
-        ))}
-      </ol>
-      <h5>Why</h5>
-      <p><strong>{explanation.headline}</strong></p>
-      <ul className="list-disc pl-5">{lines.map(l => <li key={l}>{l}</li>)}</ul>
-      {extraFactors.length > 0 && (<><h5>Main factors</h5><ul className="list-disc pl-5">{extraFactors.map(f => <li key={f}>{f}</li>)}</ul></>)}
-      {extraNotes.length > 0 && (<><h5>If you withdraw early</h5><ul className="list-disc pl-5">{extraNotes.map(f => <li key={f}>{f}</li>)}</ul></>)}
-    </section>
-  )
-}
-
-export function SensitivityTable({ result }: { result: RetirementCompareResult }) {
-  const ids = result.strategies.map(s => s.id)
-  return (
-    <section className="card" aria-labelledby="sens-title">
-      <h4 id="sens-title">Sensitivity to the expected return</h4>
-      <p className="muted">Net value at retirement for other annual returns. The winner can change with the return.</p>
-      <div className="overflow-x-auto">
-        <table aria-label="Return sensitivity">
-          <thead>
-            <tr>
-              <th scope="col">Return</th><th scope="col">Winner</th>
-              {ids.map(id => <th scope="col" key={id}><Dot id={id} />{strategyLabel(id)}</th>)}
-            </tr>
-          </thead>
-          <tbody>
-            {result.sensitivity.map(row => {
-              const vals = ids.map(id => row.values.find(v => v.id === id)?.finalNet ?? null)
-              const best = bestIndexes(vals, TOL_MONEY)
-              return (
-                <tr key={row.rate}>
-                  <th scope="row">{pct(row.rate)}{row.isRequested ? ' (yours)' : ''}</th>
-                  <td><strong>{strategyLabel(row.winnerId)}</strong></td>
-                  {vals.map((v, i) => <td key={ids[i]} className={best.has(i) ? bestCell : undefined}>{pln(v)}</td>)}
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  )
-}
-
-export function Assumptions({ assumptions: a, engineVersion }: { assumptions: CompareAssumptions; engineVersion: string }) {
-  const item = (label: string, value: string) => (<><dt className="muted">{label}</dt><dd>{value}</dd></>)
   return (
     <section className="card" aria-labelledby="assumptions-title">
-      <h4 id="assumptions-title">Assumptions used (tax year {a.taxYear})</h4>
+      <h3 id="assumptions-title">Assumptions and notes to verify</h3>
       <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[auto_1fr]">
-        {item('Yearly total invested', pln(a.yearlyTotal))}
-        {item('IKE yearly cap used / limit', `${pln(a.ikeYearlyCap)} / ${pln(a.ikeLimit)}`)}
-        {item('IKZE yearly cap used / limit', `${pln(a.ikzeYearlyCap)} / ${pln(a.ikzeLimit)}`)}
-        {item('OKI asset tax', `${pct(a.okiTaxRate)} above ${pln(a.okiLimit)} (provisional)`)}
-        {item('PIT scale', `${pct(a.pitLowerRate)} up to ${pln(a.pitThreshold)}, ${pct(a.pitUpperRate)} above; allowance ${pln(a.pitAllowance)}`)}
-        {item('Linear tax', pct(a.pitLinearRate))}
-        {item('Belka tax', pct(a.belkaRate))}
-        {item('IKZE qualified exit tax', pct(a.ikzeExitRate))}
+        {rows.map(([label, value]) => (<Fragment key={label}><dt className="muted">{label}</dt><dd>{value}</dd></Fragment>))}
       </dl>
-      <h5>Notes — please verify</h5>
-      <ul className="list-disc pl-5">{a.notes.map(n => <li key={n}>{n}</li>)}</ul>
-      <small className="muted">Engine {engineVersion}</small>
+      {a.notes.length > 0 && <ul className="list-disc pl-5">{a.notes.map(note => <li key={note}>{note}</li>)}</ul>}
+      {a.verifyNotes.length > 0 && <ul className="list-disc pl-5">{a.verifyNotes.map(note => <li key={note}>{note}</li>)}</ul>}
+      <small className="muted">Calculation engine: {engineVersion}</small>
     </section>
   )
 }

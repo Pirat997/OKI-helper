@@ -19,6 +19,13 @@ public class TaxYearConfig
     // Optional in JSON so older clients keep working; the PIT linear rate for self-employed taxpayers.
     public decimal PitLinearRate { get; set; } = 0.19m;
 
+    // Optional in JSON; defaults use 2026 rules (ZUS cap: Monitor Polski 2025, poz. 1206).
+    public decimal ZusPensionDisabilityRate { get; set; } = 0.1126m;
+    public decimal ZusSicknessRate { get; set; } = 0.0245m;
+    public decimal ZusAnnualCap { get; set; } = 282_600m;
+    public decimal EmploymentKup { get; set; } = 3_000m;
+    public decimal YoungReliefLimit { get; set; } = 85_528m;
+
     // Seed only at migration time; never replace an administrator's edits on startup.
     // 2027 carries forward non-OKI values and models an illustrative, unverified OKI scenario.
     public static TaxYearConfig[] SeedData() => [Defaults(2026, 0, 0), Defaults(2027, 100_000, 0.0085m)];

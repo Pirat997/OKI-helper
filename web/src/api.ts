@@ -44,51 +44,93 @@ export interface Dashboard {
 }
 
 export type CompareEmploymentType = 'Employment' | 'SelfEmployedScale' | 'SelfEmployedLinear'
-export interface RetirementCompareRequest {
-  currentAge: number; retirementAge: number; monthlyGrossSalary: number; monthlyContribution: number
-  expectedReturn: number; employmentType: CompareEmploymentType
-  ikeYearlyCap?: number | null; ikzeYearlyCap?: number | null
+export type CompareOptionId = 'IKE' | 'IKZE' | 'Both'
+export type CompareRefundMode = 'Brokerage' | 'IKE' | 'IKZE' | 'Spent'
+export interface ComparisonInput {
+  currentAge: number; retirementAge: number; employmentType: CompareEmploymentType
+  monthlyGrossSalary: number | null; yearlyTaxableIncome: number | null
+  monthlyBudget: number; expectedReturn: number; youngRelief: boolean | null
 }
-export interface CompareAssumptions {
-  taxYear: number; employmentType: CompareEmploymentType; yearlyTotal: number
-  ikeYearlyCap: number; ikzeYearlyCap: number; ikeLimit: number; ikzeLimit: number; okiLimit: number; okiTaxRate: number
+export interface ComparisonAssumptions {
+  taxYear: number; employmentType: CompareEmploymentType; youngRelief: boolean
+  yearlyBudget: number; ikeLimit: number; ikzeLimit: number; firstYearTaxableIncome: number
   pitAllowance: number; pitThreshold: number; pitLowerRate: number; pitUpperRate: number; pitLinearRate: number
-  belkaRate: number; ikzeExitRate: number; notes: string[]
+  belkaRate: number; ikzeExitRate: number; notes: string[]; verifyNotes: string[]
 }
-export interface CompareSplit { account: string; yearlyAmount: number }
-export interface CompareComponent {
-  account: string; yearlyAmount: number; contributions: number; taxBenefit: number; taxSavedVsBrokerage: number
-  growth: number; taxes: number; finalNet: number; effectiveReturn: number | null
-  qualified: boolean; qualifiesAtAge: number | null; exitTax: number; exitTaxIfQualified: number; earlyExitPenalty: number
+export interface ComparisonSplit { ike: number; ikze: number; brokerage: number }
+export interface ComparisonYear {
+  year: number; age: number; contributions: number; taxableIncome: number; refund: number
+  refundToIke: number; refundToIkze: number; refundToBrokerage: number; ikzeContribution: number
+  net: number; brokerageNet: number
+  ikeQualified: boolean; ikzeQualified: boolean; ikeExitTax: number; ikzeExitTax: number; brokerageExitTax: number
+  refundReceivable?: number
 }
-export interface CompareStrategyHorizon {
-  years: number; exitAge: number; contributions: number; taxBenefit: number; taxSavedVsBrokerage: number
-  growth: number; taxes: number; finalNet: number; effectiveReturn: number | null; rank: number; components: CompareComponent[]
+export interface ComparisonOption {
+  id: CompareOptionId; refundMode: CompareRefundMode; fillOrder: string | null; label: string
+  yearlySplit: ComparisonSplit; contributions: number; totalRefunds: number; net: number
+  vsBrokerage: number; vsBrokeragePercent: number | null; effectiveReturn: number | null; years: ComparisonYear[]
 }
-export interface ComparePoint { year: number; age: number; contributions: number; net: number }
-export interface CompareStrategy {
-  id: string; accounts: string[]; yearlySplit: CompareSplit[]; fillOrder: string | null
-  horizons: CompareStrategyHorizon[]; series: ComparePoint[]
+export interface ComparisonRecommendation {
+  refundMode: CompareRefundMode; id: CompareOptionId; yearlySplit: ComparisonSplit
+  net: number; vsBrokerage: number; headline: string; factors: string[]
 }
-export interface CompareRankEntry { id: string; rank: number; finalNet: number }
-export interface CompareDelta { versus: string; strategyId: string; difference: number; differencePercent: number | null }
-export interface CompareExplanation {
-  headline: string; yearlySplit: CompareSplit[]; deltas: CompareDelta[]; factors: string[]
-  earlyWithdrawalNotes: string[]; lines: string[]
+export interface ComparisonEarlyExit {
+  years: number; age: number; id: CompareOptionId; refundMode: CompareRefundMode; fillOrder: string | null
+  net: number; brokerageNet: number; ikeQualified: boolean; ikzeQualified: boolean; ikeExitTax: number; ikzeExitTax: number
 }
-export interface CompareRanking {
-  years: number; exitAge: number; bestId: string; bestSingleId: string; brokerageFinalNet: number
-  ranking: CompareRankEntry[]; explanation: CompareExplanation
+export interface ComparisonReturnSensitivity {
+  rate: number; isRequested: boolean; brokerageNet: number
+  values: { id: CompareOptionId; refundMode: CompareRefundMode; net: number }[]
 }
-export interface CompareEarlyExit {
-  account: string; years: number; exitAge: number; yearlyAmount: number; qualified: boolean; qualifiesAtAge: number | null
-  exitTax: number; exitTaxIfQualified: number; earlyExitPenalty: number
+export interface ComparisonSalaryPoint {
+  income: number; ikeNet: number; ikzeNet: number; advantage: number; advantagePercent: number | null
 }
-export interface CompareSensitivity { rate: number; isRequested: boolean; winnerId: string; values: { id: string; finalNet: number }[] }
-export interface RetirementCompareResult {
-  engineVersion: string; assumptions: CompareAssumptions; horizons: number[]; recommendedId: string; bestSingleId: string
-  strategies: CompareStrategy[]; rankings: CompareRanking[]; earlyExit: CompareEarlyExit[]; sensitivity: CompareSensitivity[]
+export interface ComparisonSalaryThreshold {
+  kind: string; income: number; taxableIncome: number; fromAge: number; toAge: number
 }
+export interface ComparisonIncomeBand {
+  fromIncome: number; toIncome: number; fromInclusive: boolean; toInclusive: boolean
+}
+export interface ComparisonBreakEven {
+  income: number | null; reason: string
+  tieBands: ComparisonIncomeBand[]
+}
+export interface ComparisonSalarySensitivity {
+  incomeKind: string; minIncome: number; maxIncome: number; inputIncome: number
+  thresholds: ComparisonSalaryThreshold[]
+  modes: {
+    refundMode: CompareRefundMode; points: ComparisonSalaryPoint[]; breakEven: ComparisonBreakEven
+    ikzeRecommendationBands?: ComparisonIncomeBand[]
+  }[]
+}
+export interface ComparisonResult {
+  engineVersion: string; assumptions: ComparisonAssumptions; brokerageNet: number; brokerageEffectiveReturn: number | null
+  options: ComparisonOption[]; recommendations: ComparisonRecommendation[]; recommendation: ComparisonRecommendation
+  earlyExit: ComparisonEarlyExit[]; returnSensitivity: ComparisonReturnSensitivity[]; salarySensitivity: ComparisonSalarySensitivity
+}
+
+export type GemAsset = 'EquityUs' | 'EquityExUs' | 'Bonds'
+export interface GemConfig {
+  equityUsInstrumentId: number; equityUsSymbol: string; equityExUsInstrumentId: number; equityExUsSymbol: string
+  bondsInstrumentId: number; bondsSymbol: string; lookbackMonths: number; skipMostRecentMonth: boolean; rebalanceDay: number
+}
+export interface GemConfigInput {
+  equityUsInstrumentId: number; equityExUsInstrumentId: number; bondsInstrumentId: number
+  lookbackMonths: number; skipMostRecentMonth: boolean; rebalanceDay: number
+}
+export interface GemSignal {
+  date: string; equityUsReturn: number; equityExUsReturn: number; bondsReturn: number; signal: GemAsset; engineVersion: string
+}
+export interface GemHolding { instrumentId: number; symbol: string; quantity: number }
+export interface GemRebalance {
+  signal: GemAsset; signalInstrumentId: number; signalSymbol: string
+  currentHoldings: GemHolding[]; alreadyAligned: boolean; note: string
+}
+export interface GemStatus { config: GemConfig; currentSignal: GemSignal | null; rebalance: GemRebalance | null }
+export interface GemBacktestInput { months?: number | null; costBps: number }
+export interface GemBacktestPoint { date: string; holding: GemAsset; strategyValue: number; benchmarkValue: number }
+export interface GemBacktestStats { totalReturnPercent: number; cagrPercent: number; maxDrawdownPercent: number; volatilityPercent: number; sharpeRatio: number }
+export interface GemBacktestResult { curve: GemBacktestPoint[]; strategy: GemBacktestStats; benchmark: GemBacktestStats }
 
 const TOKEN_KEY = 'oki.auth'
 
@@ -107,7 +149,13 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+interface RequestOptions {
+  redirectOnUnauthorized?: boolean
+}
+
+export async function request<T>(
+  method: string, url: string, body?: unknown, { redirectOnUnauthorized = true }: RequestOptions = {},
+): Promise<T> {
   const auth = getAuth()
   const res = await fetch(url, {
     method,
@@ -117,7 +165,7 @@ export async function request<T>(method: string, url: string, body?: unknown): P
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   })
-  if (res.status === 401 && auth && !url.startsWith('/api/auth/')) {
+  if (res.status === 401 && auth && redirectOnUnauthorized && !url.startsWith('/api/auth/')) {
     setAuth(null)
     window.location.href = '/login'
   }
@@ -132,11 +180,17 @@ export async function request<T>(method: string, url: string, body?: unknown): P
   return res.status === 204 ? (undefined as T) : ((await res.json()) as T)
 }
 
+function profile(): Promise<Profile>
+function profile(options: RequestOptions): Promise<Profile>
+function profile(options?: RequestOptions): Promise<Profile> {
+  return request<Profile>('GET', '/api/profile', undefined, options)
+}
+
 export const api = {
   login: (email: string, password: string) => request<Auth>('POST', '/api/auth/login', { email, password }),
   register: (email: string, password: string, displayName: string) =>
     request<Auth>('POST', '/api/auth/register', { email, password, displayName }),
-  profile: () => request<Profile>('GET', '/api/profile'),
+  profile,
   updateProfile: (p: Profile) => request<Profile>('PUT', '/api/profile', p),
   marketOverview: () => request<MarketItem[]>('GET', '/api/market/overview'),
   marketHistory: (symbol: string, range: HistoryRange) =>
@@ -173,7 +227,11 @@ export const api = {
   watchlist: () => request<WatchlistItem[]>('GET', '/api/watchlist'),
   addToWatchlist: (instrumentId: number) => request<void>('POST', `/api/watchlist/${instrumentId}`),
   removeFromWatchlist: (instrumentId: number) => request<void>('DELETE', `/api/watchlist/${instrumentId}`),
-  retirementCompare: (input: RetirementCompareRequest) =>
-    request<RetirementCompareResult>('POST', '/api/public/retirement-compare', input),
+  ikeIkzeCompare: (input: ComparisonInput) =>
+    request<ComparisonResult>('POST', '/api/public/ike-ikze-compare', input),
+  gemConfig: () => request<GemConfig>('GET', '/api/gem/config'),
+  saveGemConfig: (c: GemConfigInput) => request<GemConfig>('PUT', '/api/gem/config', c),
+  gemStatus: () => request<GemStatus>('GET', '/api/gem/status'),
+  gemHistory: (take = 60) => request<GemSignal[]>('GET', `/api/gem/history?take=${take}`),
+  gemBacktest: (r: GemBacktestInput) => request<GemBacktestResult>('POST', '/api/gem/backtest', r),
 }
-

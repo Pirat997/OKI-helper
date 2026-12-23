@@ -22,6 +22,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, IEncryptor enc
     public DbSet<TaxYearConfig> TaxYearConfigs => Set<TaxYearConfig>();
     public DbSet<CalculationRun> CalculationRuns => Set<CalculationRun>();
     public DbSet<TreasuryBondHolding> TreasuryBondHoldings => Set<TreasuryBondHolding>();
+    public DbSet<GemConfig> GemConfigs => Set<GemConfig>();
+    public DbSet<GemSignal> GemSignals => Set<GemSignal>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -110,6 +112,19 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, IEncryptor enc
         {
             e.Property(x => x.Series).HasConversion<string>();
             e.HasOne<InvestmentAccount>().WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<GemConfig>(e =>
+        {
+            // One GEM configuration per user.
+            e.HasIndex(x => x.UserId).IsUnique();
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<GemSignal>(e =>
+        {
+            e.Property(x => x.Signal).HasConversion<string>();
+            e.Property(x => x.EngineVersion).HasMaxLength(20);
+            e.HasIndex(x => new { x.UserId, x.Date }).IsUnique();
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         ApplyEncryption(b);

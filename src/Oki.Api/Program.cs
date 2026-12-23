@@ -40,7 +40,8 @@ builder.Services.AddScoped<WatchlistService>();
 builder.Services.AddScoped<TreasuryBondService>();
 builder.Services.AddScoped<RetirementLimitsService>();
 builder.Services.AddScoped<RetirementPlannerService>();
-builder.Services.AddScoped<RetirementComparisonService>();
+builder.Services.AddScoped<IkeIkzeComparisonService>();
+builder.Services.AddScoped<GemService>();
 // Binding failures should return 400, including when the development exception handler is active.
 builder.Services.Configure<RouteHandlerOptions>(o => o.ThrowOnBadRequest = false);
 builder.Services.AddHostedService<MarketDataRefreshWorker>();
@@ -156,9 +157,9 @@ app.MapWatchlist();
 app.MapTreasuryBonds();
 app.MapRetirementLimits();
 app.MapRetirementPlanners();
-app.MapRetirementComparison();
+app.MapIkeIkzeComparison();
+app.MapGem();
 
 app.Run();
 
 public partial class Program;
-

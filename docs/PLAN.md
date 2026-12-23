@@ -18,12 +18,11 @@ Update this table when a phase starts/finishes (`todo` → `in progress` → `do
 | 2     | Portfolio management                               | 1          | done   |
 | 3     | Market data & FX                                   | 2          | done   |
 | 4     | XTB import                                         | 3          | todo   |
-| 5     | GEM strategy engine                                | 3          | todo   |
+| 5     | GEM strategy engine                                | 3          | done   |
 | 6     | Discord notifications                              | 5          | todo   |
 | 7     | Retirement modules (IKZE/IKE/OKI) + bonds          | 1, 2       | done   |
 | 8     | Net worth & goals                                  | 3          | todo   |
-| 9a    | Public IKZE/IKE/OKI comparison (backend, then web) | 7          | done |
-| 9     | Retirement & tax optimization (rest)               | 7, 9a      | todo   |
+| 9     | Public IKE vs IKZE decision tool + OKI info page   | 7          | done        |
 | 10    | AI assistant (outline only – design before coding) | 9          | todo   |
 | 11    | Deployment (only when explicitly asked)            | 9          | todo   |
 
@@ -71,7 +70,7 @@ src/
                        XTB parser, background jobs (hosted services), audit interceptor.
   Oki.Api/             Minimal-API endpoints, auth/JWT, DI composition root, rate limiting, ProblemDetails, OpenAPI.
 tests/
-  Oki.Domain.Tests/    Fast unit tests of pure calculators (portfolio, GEM, IKZE/IKE/OKI, bonds, tax optimizer).
+  Oki.Domain.Tests/    Fast unit tests of pure calculators (portfolio, GEM, retirement projections, bonds, IKE vs IKZE).
   Oki.Api.Tests/       Integration tests (WebApplicationFactory, temp SQLite, fakes for all network ports).
 web/                   React 19 + TS + Vite + TanStack Query + Recharts + Tailwind v4 (+ Vitest)
 ```
@@ -83,7 +82,7 @@ Rules carried over from AGENTS.md: migrations mandatory, positions derived (neve
 
 - **Auditability:** every calculation that produces a recommendation/projection stores its inputs + version + result
   (`CalculationRun` table: type, userId, inputJson, outputJson, engineVersion, createdAt). Prices/FX/snapshots are persisted so
-  results are reproducible.
+  results are reproducible. The public Phase 9 comparison is an exception: it does not persist runs or log inputs.
 - **Security:** AES-256-GCM for sensitive fields (salary, manual balances, liabilities, webhook URLs) via EF value converter;
   key from env `Encryption__Key` (dev key only in Development); key-version prefix to allow rotation. Encrypted columns are never
   filtered/aggregated in SQL. Audit log for auth + data mutations.
@@ -177,6 +176,23 @@ Rules carried over from AGENTS.md: migrations mandatory, positions derived (neve
 - Backtest from persisted monthly closes: equity curve, CAGR, max drawdown, volatility, Sharpe, vs buy-and-hold; costs/slippage param.
 - Web: GEM page (current signal, momentum table, history, backtest chart) + disclaimer.
 
+## Phase 5 decisions
+
+- `GemConfig` is one row per user (unique `UserId` index); `GemSignal` is persisted per user per month (unique `UserId,Date`),
+  storing the trailing returns used and the resulting signal directly (not routed through the generic `CalculationRun`
+  table) so the history view has a single source of truth; backtests still log a `CalculationRun` (`Type=GemBacktest`).
+- Momentum uses month-end `PriceBar` closes (last persisted bar of each calendar month) in each instrument's native
+  currency — no PLN conversion — since only relative performance between the three configured instruments matters for
+  the signal. `GET /api/gem/status` recomputes/upserts the full signal history from persisted bars on every call
+  (idempotent), so it stays in sync as more monthly history accumulates from the Phase 3 market refresh.
+- Absolute momentum ties (equal US/ex-US returns) default to holding US equities. With insufficient lookback history
+  the backtest defaults to holding the bonds/cash proxy for that month rather than guessing.
+- Rebalance suggestion compares the signal's instrument against the user's net positions (across all own accounts) in
+  the three configured instruments, derived via `PortfolioCalculator`; it's advisory text, not an automated trade.
+- The backtest benchmark is a monthly-rebalanced 50/50 US/ex-US equities blend (not a fixed-share buy-and-hold); a
+  round-trip cost (`costBps`) is charged only on the month a holding changes. Sharpe uses the window's average bonds
+  return, annualized, as the risk-free rate.
+
 ## Phase 6 — Notifications (Discord)
 
 - `INotifier` + Discord webhook implementation (webhook URL encrypted per user), test-send button, retry/backoff.
@@ -206,20 +222,86 @@ Rules carried over from AGENTS.md: migrations mandatory, positions derived (neve
   target, deadline, linked accounts/assets, progress, required monthly contribution, projected completion date.
 - Web: Net worth page, Goals page; milestones feed into Discord notifications.
 
-## Phase 9 — Retirement & tax optimization
+## Phase 9 — Public IKE vs IKZE decision tool + OKI info page
 
-- Optimizer: given monthly savings budget, salary/tax scale, horizon, expected returns and remaining yearly limits → compare
-  scenarios (IKZE / IKE / OKI / brokerage / bonds) after tax at horizon; recommend allocation (fill wrappers in order of
-  marginal after-tax benefit, respecting limits, liquidity needs and goals).
-- Sensitivity table (return, horizon, tax scale at withdrawal); persisted `CalculationRun` for every recommendation.
-- Brokerage tax helper: realized gains/dividends per year for PIT-38 support (estimate, not tax advice).
-- Web: Tax optimizer page with scenario comparison chart + disclaimer.
+Replace Phase 9a's seven-strategy engine, API, UI and tests. The new comparison answers: given my income and monthly investment
+budget, which account should take my own deposits first, and would splitting them improve the outcome? OKI is informational only in Phase 9. Drop the
+general multi-wrapper optimizer and per-recommendation `CalculationRun`.
+
+### Tax assumptions
+
+- **Employment:** derive annual PIT-taxable income from monthly gross. Deduct employee social ZUS (pension/disability 11.26%
+  up to the annual 30× cap, sickness 2.45% uncapped) and standard annual employment costs (KUP, PLN 3,000). The health
+  contribution is not deductible. Apply under-26 relief to eligible employment revenue up to the configured limit
+  (PLN 85,528), by age in each simulated year; the toggle defaults on under 26.
+- **Self-employment:** enter annual taxable income (*dochód*) directly; use the self-employed IKZE contribution limit.
+  On the PIT scale, the refund is the difference in PIT before and after the IKZE deduction, accounting for brackets and
+  the allowance. Linear relief uses the configured linear rate on the deductible contribution.
+- Store the employment settings in `TaxYearConfig` with defaults, an EF migration, seeds and admin PUT support. The seeded
+  2026 ZUS cap is PLN 282,600 (verify). The 2027 seed carries forward 2026 employment assumptions and IKE/IKZE values;
+  its OKI asset exemption and annual levy are provisional. Surface the assumptions and verify them yearly.
+- **Withdrawals:** model IKE qualification at age 60 with five contribution years (no Belka), and IKZE at age 65 with
+  five contribution years (configured 10% exit tax). Early IKE exits pay Belka on gains, as does taxable brokerage.
+  Early IKZE exits are taxed separately on the PIT scale, not added to modeled income.
+
+### Comparison and public routes
+
+- `IkeIkzeComparison` uses the current year's config (not a 2027 minimum), with a deterministic nominal PLN simulation:
+  frozen income and rules, zero opening balances and start-of-year deposits. No inflation, salary growth, Monte Carlo
+  or partial withdrawal modeling. Extract shared PIT math into `PolishIncomeTax` without changing Phase 7 results.
+- Compare **IKE only**, **IKZE only** and **both** against the same-budget taxable brokerage baseline. For both, test
+  IKZE-first and IKE-first and keep the better retirement outcome. Route budget above wrapper limits to brokerage.
+  Show four IKZE refund treatments: reinvest in brokerage, deposit in IKE or IKZE, or spend it (excluded from modeled
+  wealth). After the following year's budget allocation, reinvested refunds use the remaining annual wrapper room,
+  with excess going to brokerage. IKZE deposits funded by refunds are separate from the budget and count toward
+  that year's deduction. A plan with no IKZE deposits earns no refund. The last retained refund is cash due, not
+  a funded contribution. Early withdrawal is modeled at the start of the following tax year before new deposits.
+- **`/compare` (IKE vs IKZE):** collect employment type, monthly gross or annual taxable income, monthly budget, current
+  and retirement ages, expected return and young-relief choice. When signed in, prefill from profile where applicable
+  (annual gross ÷ 12 for employee salary; Linear maps to self-employed linear).
+  Lead with IKE or IKZE for the user's own deposits in the active refund mode. Show the after-tax difference vs the other
+  account and brokerage, including ties or a brokerage lead, the annual account limit and any overflow to brokerage.
+  Explain PIT savings and exit taxes. Label an IKE used only for IKZE refunds explicitly; it still requires a second wrapper.
+  Offer a collapsed optional split only if a distinct scenario funds both wrappers from the user's own budget and beats both
+  standalone outcomes and brokerage by at least PLN 0.01, even if the primary account is below its cap. Show monthly and annual
+  deposits, the projected improvement and how limits or tax treatment contribute. A cap alone is not a reason to recommend both.
+  When the headline does not fund IKZE or does not beat brokerage, show the first applicable overall-model income band,
+  with tested bands in expandable details. The unchanged API ranking and bands cover combined strategies and brokerage.
+  They are not thresholds for the headline or the optional panel; the head-to-head chart has its own break-even.
+  In the summary and charts, omit a combined scenario that matches a single-wrapper budget split and refund cash flows;
+  preserve ties between distinct strategies. The chart leader marks the highest projected value across scenarios, not
+  the headline choice. Keep labeled scenarios in the detailed tables of contributions, refunds,
+  withdrawal taxes, after-tax balances and XIRR, with signed brokerage differences and a clear neutral state.
+  Show the IKZE-minus-IKE income sensitivity in PLN and %, with bracket markers and break-even income
+  (null with a reason if IKZE always or never wins in range). Include refund-dependent cap and tax boundaries in the
+  break-even and recommendation sweeps. Show 5/10/15-year withdrawal estimates without changing the retirement
+  allocation. A selectable explorer uses the existing year series for IKE, IKZE, taxable brokerage and a distinct
+  combined plan in the active refund mode. Show after-tax value, own deposits and signed gain/loss vs those deposits
+  at 5/10/15 years and retirement: merge a matching retirement horizon and mark later horizons unavailable.
+  Retained refunds (including cash still due) count in the gain; spent refunds do not count in net withdrawal value
+  or gain. The top summary previews the nearest strictly earlier horizons for the headline strategy in the selected mode
+  against brokerage, or says none are available. Include return sensitivity at 4/7/10% plus the user's rate,
+  assumptions, a short IKE/IKZE guide and print export.
+- **`/oki` (OKI):** explain OKI and how it differs from IKE/IKZE. Show the provisional asset-tax threshold and annual
+  rate from tax-year config, not as a deposit quota, with a verify note. Keep the existing Phase 7 OKI planner in
+  authenticated `/retirement` unchanged. The Phase 7 IKZE planner also retains its gross-as-taxable assumption.
+- Both public pages are in the nav for everyone and state that they are not financial advice.
+- **API:** anonymous `POST /api/public/ike-ikze-compare` returns `400 ValidationProblem` for invalid input or missing
+  current-year config; it does not persist runs or log inputs. Anonymous `GET /api/public/tax-years/{year}` serves
+  public assumptions for OKI and form hints (`404` for a missing year). Both use the existing per-IP public rate limit
+  (`RateLimiting:PublicPermitPerMinute`, default 30). Remove `POST /api/public/retirement-compare`.
+- **Tests:** Domain coverage for taxable income (cap, KUP and young relief), refunds at PIT boundaries and on linear tax,
+  refund modes, fill order, overflow, early exit and break-even; keep Phase 7 tests green. API coverage for anonymous
+  access, validation, missing years and removal of the old endpoint. Vitest coverage for form validation, mocked results,
+  profile prefill, below-limit IKE/IKZE winners, optional splits with and without cap overflow, grosz-level gains,
+  brokerage leads/ties, distinct refund cash flows, exact explorer balances and
+  gains across modes, short horizons and spent refunds, and config-driven OKI content.
 
 ## Phase 10 — AI assistant (outline only)
 
 - `IAiProvider` abstraction (cloud provider or local Ollama), explicit user opt-in, data minimization (aggregates, no
   identifiers), prompt + context logging for audit, read-only (AI never mutates data).
-- Features: Financial Assistant (Q&A over own data), Portfolio Review, Tax Advisor (on top of Phase 9 engine), Wealth Coach.
+- Features: Financial Assistant (Q&A over own data), Portfolio Review, Tax Advisor, Wealth Coach.
 - Detailed design deferred until Phases 0–9 are done.
 
 ## Phase 11 — Deployment (only when explicitly asked)
@@ -236,7 +318,10 @@ Rules carried over from AGENTS.md: migrations mandatory, positions derived (neve
 
 ## Future roadmap (from PRD)
 
-Backtest enhancements, advanced tax optimization, AI assistant, Signal notifications, email reports, i18n PL/EN, PWA.
+Backtest enhancements, AI assistant, Signal notifications, email reports, i18n PL/EN, PWA.
+
+- **PIT-38 brokerage tax helper (separate later task):** estimate annual realized gains and dividends for PIT-38 support;
+  not tax advice and not part of Phase 9.
 
 ## Notes / risks
 

@@ -17,6 +17,8 @@ public interface IAppDbContext
     DbSet<TaxYearConfig> TaxYearConfigs { get; }
     DbSet<CalculationRun> CalculationRuns { get; }
     DbSet<TreasuryBondHolding> TreasuryBondHoldings { get; }
+    DbSet<GemConfig> GemConfigs { get; }
+    DbSet<GemSignal> GemSignals { get; }
     Task<int> SaveChangesAsync(CancellationToken ct = default);
 }
 
