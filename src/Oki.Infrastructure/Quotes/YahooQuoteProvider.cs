@@ -41,6 +41,7 @@ public class YahooQuoteProvider(HttpClient http, IMemoryCache cache, ILogger<Yah
     {
         ["1m"] = ("1mo", "1d"), ["6m"] = ("6mo", "1d"), ["1y"] = ("1y", "1d"),
         ["5y"] = ("5y", "1wk"), ["max"] = ("max", "1mo"),
+        [HistoryRanges.GemDaily] = ("5y", "1d"),
     };
 
     public async Task<IReadOnlyList<PricePoint>?> GetHistoryAsync(string providerSymbol, string range, CancellationToken ct = default)
@@ -74,4 +75,3 @@ public class YahooQuoteProvider(HttpClient http, IMemoryCache cache, ILogger<Yah
         }
     }
 }
-

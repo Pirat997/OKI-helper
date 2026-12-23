@@ -1,11 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Area, AreaChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { ApiError, api, type GemConfigInput } from '../api'
+import { ApiError, api, type GemConfig, type GemConfigInput, type GemStatus } from '../api'
 import InstrumentPicker from '../InstrumentPicker'
-
-const fmt = (n: number, digits = 2) => n.toLocaleString('pl-PL', { minimumFractionDigits: digits, maximumFractionDigits: digits })
-const pct = (n: number, digits = 2) => `${n >= 0 ? '+' : ''}${fmt(n, digits)}%`
+import { BacktestCard, HistoryTable, fmt, pct } from './GemResults'
 
 export default function GemPage() {
   const qc = useQueryClient()
@@ -14,8 +11,8 @@ export default function GemPage() {
   const status = useQuery({ queryKey: ['gem-status'], queryFn: api.gemStatus, enabled: hasConfig, retry: false })
   const history = useQuery({ queryKey: ['gem-history'], queryFn: () => api.gemHistory(60), enabled: hasConfig, retry: false })
 
-  const invalidate = () => {
-    qc.invalidateQueries({ queryKey: ['gem-config'] })
+  const onSaved = (saved: GemConfig) => {
+    qc.setQueryData(['gem-config'], saved)
     qc.invalidateQueries({ queryKey: ['gem-status'] })
     qc.invalidateQueries({ queryKey: ['gem-history'] })
   }
@@ -32,26 +29,49 @@ export default function GemPage() {
         choices and review the suggestion yourself before trading.
       </p>
 
-      <ConfigForm current={hasConfig ? config.data : null} missing={configMissing} onSaved={invalidate} />
+      {config.isPending && <p>Loading configuration…</p>}
+      {config.isError && !configMissing && (
+        <p role="alert" className="error">Could not load configuration: {config.error.message}</p>
+      )}
+      {(config.data || configMissing) && <ConfigForm current={config.data ?? null} onSaved={onSaved} />}
 
       {hasConfig && (
         <>
-          <StatusCard loading={status.isLoading} data={status.data} />
-          <HistoryTable loading={history.isLoading} signals={history.data} />
-          <BacktestCard />
+          {status.isError
+            ? <p role="alert" className="error">Could not load current signal: {status.error.message}</p>
+            : <StatusCard loading={status.isLoading} data={status.data} />}
+          <HistoryTable signals={history.data} />
+          <BacktestCard runBacktest={api.gemBacktest} />
         </>
       )}
     </div>
   )
 }
 
-function ConfigForm({ current, missing, onSaved }: { current: { equityUsInstrumentId: number; equityExUsInstrumentId: number; bondsInstrumentId: number; lookbackMonths: number; skipMostRecentMonth: boolean; rebalanceDay: number } | null; missing: boolean; onSaved: () => void }) {
-  const empty: GemConfigInput = { equityUsInstrumentId: 0, equityExUsInstrumentId: 0, bondsInstrumentId: 0, lookbackMonths: 12, skipMostRecentMonth: false, rebalanceDay: 1 }
-  const [form, setForm] = useState<GemConfigInput>(current ?? empty)
+const instrumentSlots = [
+  { field: 'equityUsInstrumentId', symbol: 'equityUsSymbol', name: 'US equities', example: 'CSPX/SXR8' },
+  { field: 'equityExUsInstrumentId', symbol: 'equityExUsSymbol', name: 'Ex-US equities', example: 'EXUS/IWDA-ex' },
+  { field: 'bondsInstrumentId', symbol: 'bondsSymbol', name: 'Bonds / T-bill / cash proxy', example: 'IBTA/EUNH' },
+] as const
+
+function ConfigForm({ current, onSaved }: { current: GemConfig | null; onSaved: (saved: GemConfig) => void }) {
+  const [form, setForm] = useState<GemConfigInput>(() => ({
+    equityUsInstrumentId: current?.equityUsInstrumentId ?? 0,
+    equityExUsInstrumentId: current?.equityExUsInstrumentId ?? 0,
+    bondsInstrumentId: current?.bondsInstrumentId ?? 0,
+    lookbackMonths: current?.lookbackMonths ?? 12,
+    skipMostRecentMonth: current?.skipMostRecentMonth ?? false,
+    rebalanceDay: current?.rebalanceDay ?? 1,
+  }))
+  const [labels, setLabels] = useState(() => ({
+    equityUsSymbol: current?.equityUsSymbol ?? '',
+    equityExUsSymbol: current?.equityExUsSymbol ?? '',
+    bondsSymbol: current?.bondsSymbol ?? '',
+  }))
   const [error, setError] = useState('')
   const save = useMutation({
     mutationFn: api.saveGemConfig,
-    onSuccess: () => { setError(''); onSaved() },
+    onSuccess: (saved) => { setError(''); onSaved(saved) },
     onError: (e: Error) => setError(e.message),
   })
 
@@ -65,21 +85,19 @@ function ConfigForm({ current, missing, onSaved }: { current: { equityUsInstrume
   }
 
   return (
-    <details className="card mt-4" open={missing || !current}>
+    <details className="card mt-4" open={!current}>
       <summary className="cursor-pointer font-semibold">Configuration {current ? '(saved)' : '(not set up yet)'}</summary>
       <form className="mt-3 flex flex-col gap-3" onSubmit={submit}>
-        <label>US equities (e.g. CSPX/SXR8)
-          <InstrumentPicker value={form.equityUsInstrumentId ? String(form.equityUsInstrumentId) : ''} label=""
-            onChange={(id) => setForm((f) => ({ ...f, equityUsInstrumentId: Number(id) }))} />
-        </label>
-        <label>Ex-US equities (e.g. EXUS/IWDA-ex)
-          <InstrumentPicker value={form.equityExUsInstrumentId ? String(form.equityExUsInstrumentId) : ''} label=""
-            onChange={(id) => setForm((f) => ({ ...f, equityExUsInstrumentId: Number(id) }))} />
-        </label>
-        <label>Bonds / T-bill / cash proxy (e.g. IBTA/EUNH)
-          <InstrumentPicker value={form.bondsInstrumentId ? String(form.bondsInstrumentId) : ''} label=""
-            onChange={(id) => setForm((f) => ({ ...f, bondsInstrumentId: Number(id) }))} />
-        </label>
+        {instrumentSlots.map(({ field, symbol, name, example }) => (
+          <div className="grid gap-1 text-sm" key={field}>
+            <span>{name} <span className="muted">(e.g. {example})</span></span>
+            <InstrumentPicker fieldName={name} value={form[field] ? String(form[field]) : ''} label={labels[symbol]}
+              onChange={(id, label) => {
+                setForm((f) => ({ ...f, [field]: Number(id) }))
+                setLabels((selected) => ({ ...selected, [symbol]: label }))
+              }} />
+          </div>
+        ))}
         <label>Lookback months
           <input type="number" min={1} max={36} required value={form.lookbackMonths}
             onChange={(e) => setForm((f) => ({ ...f, lookbackMonths: Number(e.target.value) }))} />
@@ -100,9 +118,9 @@ function ConfigForm({ current, missing, onSaved }: { current: { equityUsInstrume
   )
 }
 
-function StatusCard({ loading, data }: { loading: boolean; data?: { currentSignal: { date: string; equityUsReturn: number; equityExUsReturn: number; bondsReturn: number; signal: string } | null; rebalance: { signalSymbol: string; alreadyAligned: boolean; note: string; currentHoldings: { symbol: string; quantity: number }[] } | null } }) {
+function StatusCard({ loading, data }: { loading: boolean; data?: GemStatus }) {
   if (loading) return <p className="mt-4">Loading current signal…</p>
-  if (!data?.currentSignal) return <p className="mt-4 muted">Not enough persisted monthly price history yet. Refresh market data and check back once a few months of bars have accumulated.</p>
+  if (!data?.currentSignal) return <p className="mt-4 muted">No signal is available. The selected instruments may not have enough shared monthly history for this lookback.</p>
   const s = data.currentSignal
   const r = data.rebalance
   return (
@@ -122,99 +140,6 @@ function StatusCard({ loading, data }: { loading: boolean; data?: { currentSigna
           )}
         </p>
       )}
-    </div>
-  )
-}
-
-function HistoryTable({ loading, signals }: { loading: boolean; signals?: { date: string; signal: string; equityUsReturn: number; equityExUsReturn: number; bondsReturn: number }[] }) {
-  if (loading) return null
-  if (!signals || signals.length === 0) return null
-  return (
-    <div className="card mt-4">
-      <h3>Signal history</h3>
-      <table>
-        <thead><tr><th>Month</th><th>US return</th><th>Ex-US return</th><th>Bonds return</th><th>Signal</th></tr></thead>
-        <tbody>
-          {[...signals].reverse().map((s) => (
-            <tr key={s.date}>
-              <td>{s.date}</td><td>{pct(s.equityUsReturn * 100)}</td><td>{pct(s.equityExUsReturn * 100)}</td>
-              <td>{pct(s.bondsReturn * 100)}</td><td>{s.signal}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  )
-}
-
-function BacktestCard() {
-  const [months, setMonths] = useState('')
-  const [costBps, setCostBps] = useState('10')
-  const backtest = useMutation({ mutationFn: api.gemBacktest })
-  const [error, setError] = useState('')
-
-  const run = () => {
-    setError('')
-    backtest.mutate(
-      { months: months ? Number(months) : null, costBps: Number(costBps) || 0 },
-      { onError: (e: Error) => setError(e.message) },
-    )
-  }
-
-  return (
-    <div className="card mt-4">
-      <h3>Backtest</h3>
-      <p className="muted">
-        Monthly-rebalanced, no-lookahead replay of the signal over persisted monthly closes. The benchmark is a
-        monthly-rebalanced 50/50 US/ex-US equities blend. Past performance (including this backtest) is not indicative
-        of future results.
-      </p>
-      <div className="flex flex-wrap items-end gap-3">
-        <label>Months of history <span className="muted">(blank = all)</span>
-          <input type="number" min={1} value={months} onChange={(e) => setMonths(e.target.value)} />
-        </label>
-        <label>Round-trip cost (bps)
-          <input type="number" min={0} value={costBps} onChange={(e) => setCostBps(e.target.value)} />
-        </label>
-        <button onClick={run} disabled={backtest.isPending}>Run backtest</button>
-      </div>
-      {error && <p className="error">{error}</p>}
-      {backtest.data && (
-        <>
-          <div className="mt-3 grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <Stat label="Strategy CAGR" value={pct(backtest.data.strategy.cagrPercent)} />
-            <Stat label="Strategy max drawdown" value={pct(backtest.data.strategy.maxDrawdownPercent)} />
-            <Stat label="Strategy volatility" value={pct(backtest.data.strategy.volatilityPercent)} />
-            <Stat label="Strategy Sharpe" value={fmt(backtest.data.strategy.sharpeRatio)} />
-            <Stat label="Benchmark CAGR" value={pct(backtest.data.benchmark.cagrPercent)} />
-            <Stat label="Benchmark max drawdown" value={pct(backtest.data.benchmark.maxDrawdownPercent)} />
-            <Stat label="Benchmark volatility" value={pct(backtest.data.benchmark.volatilityPercent)} />
-            <Stat label="Benchmark Sharpe" value={fmt(backtest.data.benchmark.sharpeRatio)} />
-          </div>
-          <div className="chart mt-4">
-            <ResponsiveContainer width="100%" height={340}>
-              <AreaChart data={backtest.data.curve}>
-                <CartesianGrid stroke="#272d3a" vertical={false} />
-                <XAxis dataKey="date" stroke="#8b93a5" minTickGap={50} />
-                <YAxis stroke="#8b93a5" domain={['auto', 'auto']} width={60} />
-                <Tooltip contentStyle={{ background: '#171b24', border: '1px solid #272d3a' }} />
-                <Legend />
-                <Area type="monotone" dataKey="strategyValue" name="GEM strategy" stroke="#8ea2ff" fill="#8ea2ff" fillOpacity={0.15} dot={false} />
-                <Area type="monotone" dataKey="benchmarkValue" name="50/50 buy-and-hold" stroke="#8b93a5" fill="#8b93a5" fillOpacity={0.05} dot={false} />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </>
-      )}
-    </div>
-  )
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <div className="muted text-sm">{label}</div>
-      <div className="text-lg font-semibold">{value}</div>
     </div>
   )
 }

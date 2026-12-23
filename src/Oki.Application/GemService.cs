@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Oki.Application.Quotes;
 using Oki.Domain;
 using Oki.Domain.Portfolio;
 
@@ -24,9 +25,8 @@ public record GemStatusDto(GemConfigDto Config, GemSignalDto? CurrentSignal, Gem
 public record GemBacktestRequest(int? Months, decimal CostBps);
 
 // GEM (Global Equities Momentum): monthly relative momentum (US vs ex-US equities) + absolute momentum (winner vs
-// bonds/T-bill proxy). Signals are persisted monthly for auditability; the backtest replays the same rule over
-// persisted monthly closes. Not financial advice.
-public class GemService(IAppDbContext db, ICurrentUser user, IClock clock)
+// bonds/T-bill proxy). Saved strategies persist monthly signals and backtest runs. Not financial advice.
+public class GemService(IAppDbContext db, ICurrentUser user, IClock clock, GemMarketHistory market)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -75,49 +75,48 @@ public class GemService(IAppDbContext db, ICurrentUser user, IClock clock)
         return Result<GemConfigDto>.Ok(await ToDtoAsync(config, ct));
     }
 
-    // Month-end closes (last persisted bar of each calendar month) for the three configured instruments, limited to
-    // months where all three have data. Requires Phase 3 persisted PriceBar history (market refresh).
     private async Task<List<GemMonthlyCloses>> MonthlyClosesAsync(GemConfig config, CancellationToken ct)
     {
         var ids = new[] { config.EquityUsInstrumentId, config.EquityExUsInstrumentId, config.BondsInstrumentId };
-        var bars = await db.PriceBars.Where(p => ids.Contains(p.InstrumentId)).ToListAsync(ct);
-        var lastOfMonth = bars.GroupBy(p => (p.InstrumentId, Month: new DateOnly(p.Date.Year, p.Date.Month, 1)))
-            .ToDictionary(g => g.Key, g => g.OrderByDescending(p => p.Date).First());
+        var catalog = await db.Instruments.AsNoTracking().Where(i => ids.Contains(i.Id)).ToDictionaryAsync(i => i.Id, ct);
+        if (catalog.Count != ids.Length) return [];
+        var symbols = ids.Select(id => catalog[id].ProviderSymbol
+            ?? InstrumentService.DefaultProviderSymbol(catalog[id].Market, catalog[id].Symbol)).ToArray();
+        var end = market.LastCompletedMonth;
+        var histories = await market.FetchAsync(symbols, ct);
+        var live = GemMarketHistory.Align(histories, end);
+        if (live.Count >= config.LookbackMonths + (config.SkipMostRecentMonth ? 3 : 2)) return live;
 
-        var months = lastOfMonth.Keys.Select(k => k.Month).Distinct().OrderBy(m => m).ToList();
-        var result = new List<GemMonthlyCloses>();
-        foreach (var month in months)
+        var bars = await db.PriceBars.AsNoTracking().Where(p => ids.Contains(p.InstrumentId)).ToListAsync(ct);
+        var stored = ids.Select(id => GemMarketHistory.Monthly(bars.Where(p => p.InstrumentId == id)
+            .Select(p => new PricePoint(p.Date, p.Close)), end)).ToArray();
+        var saved = GemMarketHistory.Align(stored);
+        for (var i = 0; i < ids.Length; i++)
         {
-            if (!lastOfMonth.TryGetValue((config.EquityUsInstrumentId, month), out var us)) continue;
-            if (!lastOfMonth.TryGetValue((config.EquityExUsInstrumentId, month), out var exUs)) continue;
-            if (!lastOfMonth.TryGetValue((config.BondsInstrumentId, month), out var bonds)) continue;
-            result.Add(new GemMonthlyCloses(month, us.Close, exUs.Close, bonds.Close));
+            foreach (var (month, close) in stored[i]) histories[i].TryAdd(month, close);
         }
-        return result;
+        var combined = GemMarketHistory.Align(histories);
+        var required = config.LookbackMonths + (config.SkipMostRecentMonth ? 2 : 1);
+        return combined.Count < required && saved.Count > combined.Count ? saved : combined;
     }
 
     // Recomputes and upserts the full monthly signal history (idempotent), so the history view and backtest share one
     // persisted, auditable source of truth.
     private async Task PersistSignalHistoryAsync(List<GemMonthlyCloses> months, GemConfig config, CancellationToken ct)
     {
-        var usCloses = months.Select(m => m.EquityUsClose).ToList();
-        var exUsCloses = months.Select(m => m.EquityExUsClose).ToList();
-        var bondsCloses = months.Select(m => m.BondsClose).ToList();
         var existing = await db.GemSignals.Where(s => s.UserId == user.UserId).ToDictionaryAsync(s => s.Date, ct);
 
         for (var i = 0; i < months.Count; i++)
         {
-            var usReturn = GemCalculator.TrailingReturn(usCloses.Take(i + 1).ToList(), config.LookbackMonths, config.SkipMostRecentMonth);
-            var exUsReturn = GemCalculator.TrailingReturn(exUsCloses.Take(i + 1).ToList(), config.LookbackMonths, config.SkipMostRecentMonth);
-            var bondsReturn = GemCalculator.TrailingReturn(bondsCloses.Take(i + 1).ToList(), config.LookbackMonths, config.SkipMostRecentMonth);
-            if (usReturn is null || exUsReturn is null || bondsReturn is null) continue;
+            var input = GemCalculator.MomentumAt(months, i, config.LookbackMonths, config.SkipMostRecentMonth);
+            if (input is null) continue;
 
-            var signal = GemCalculator.ComputeSignal(new GemMomentumInput(usReturn.Value, exUsReturn.Value, bondsReturn.Value));
+            var signal = GemCalculator.ComputeSignal(input);
             if (existing.TryGetValue(months[i].Date, out var row))
             {
-                row.EquityUsReturn = usReturn.Value;
-                row.EquityExUsReturn = exUsReturn.Value;
-                row.BondsReturn = bondsReturn.Value;
+                row.EquityUsReturn = input.EquityUsReturn;
+                row.EquityExUsReturn = input.EquityExUsReturn;
+                row.BondsReturn = input.BondsReturn;
                 row.Signal = signal;
                 row.EngineVersion = GemCalculator.Version;
             }
@@ -125,8 +124,8 @@ public class GemService(IAppDbContext db, ICurrentUser user, IClock clock)
             {
                 db.GemSignals.Add(new GemSignal
                 {
-                    UserId = user.UserId, Date = months[i].Date, EquityUsReturn = usReturn.Value,
-                    EquityExUsReturn = exUsReturn.Value, BondsReturn = bondsReturn.Value, Signal = signal,
+                    UserId = user.UserId, Date = months[i].Date, EquityUsReturn = input.EquityUsReturn,
+                    EquityExUsReturn = input.EquityExUsReturn, BondsReturn = input.BondsReturn, Signal = signal,
                     EngineVersion = GemCalculator.Version,
                 });
             }
@@ -169,7 +168,7 @@ public class GemService(IAppDbContext db, ICurrentUser user, IClock clock)
         var months = await MonthlyClosesAsync(config, ct);
         GemSignalDto? currentDto = null;
         GemRebalanceSuggestion? rebalance = null;
-        if (months.Count > 0)
+        if (months.Count >= config.LookbackMonths + (config.SkipMostRecentMonth ? 2 : 1))
         {
             await PersistSignalHistoryAsync(months, config, ct);
             var lastDate = months[^1].Date;
@@ -201,23 +200,28 @@ public class GemService(IAppDbContext db, ICurrentUser user, IClock clock)
     {
         var config = await OwnConfigAsync(ct);
         if (config is null) return Result<GemBacktestResult>.NotFound();
-        if (request.CostBps < 0) return Result<GemBacktestResult>.Invalid(new() { ["costBps"] = ["Cost cannot be negative."] });
-        if (request.Months is <= 0) return Result<GemBacktestResult>.Invalid(new() { ["months"] = ["Choose a positive number of months, or omit to use all history."] });
+        if (request.CostBps is < 0 or > 1000)
+            return Result<GemBacktestResult>.Invalid(new() { ["costBps"] = ["Enter a cost between 0 and 1,000 basis points."] });
+        if (request.Months is < 1 or > 600)
+            return Result<GemBacktestResult>.Invalid(new() { ["months"] = ["Choose 1 to 600 months, or leave blank for all available history."] });
 
         var months = await MonthlyClosesAsync(config, ct);
-        if (request.Months is { } m) months = months.TakeLast(m + config.LookbackMonths + 1).ToList();
-        if (months.Count < 2)
+        var warmup = config.LookbackMonths + (config.SkipMostRecentMonth ? 2 : 1);
+        if (request.Months is { } m) months = months.TakeLast(m + warmup).ToList();
+        if (months.Count <= warmup)
             return Result<GemBacktestResult>.Invalid(new()
             {
-                ["history"] = ["Not enough persisted monthly price history to backtest. Refresh market data first and wait for more history to accumulate."],
+                ["history"] = [$"A backtest needs at least {warmup + 1} consecutive shared monthly closes. Try instruments with longer histories."],
             });
 
-        var result = GemCalculator.Backtest(months, config.LookbackMonths, config.SkipMostRecentMonth, request.CostBps);
+        var result = GemCalculator.Backtest(months, config.LookbackMonths, config.SkipMostRecentMonth, request.CostBps,
+            startAfterWarmup: true);
         db.CalculationRuns.Add(new CalculationRun
         {
-            Type = "GemBacktest", UserId = user.UserId, CreatedAt = clock.UtcNow, EngineVersion = GemCalculator.Version,
-            InputJson = JsonSerializer.Serialize(new { config.LookbackMonths, config.SkipMostRecentMonth, request.CostBps, months = months.Select(x => x.Date) }, Json),
-            OutputJson = JsonSerializer.Serialize(new { result.Strategy, result.Benchmark }, Json),
+            Type = "GemBacktest", UserId = user.UserId, CreatedAt = clock.UtcNow, EngineVersion = GemCalculator.BacktestVersion,
+            InputJson = JsonSerializer.Serialize(new { config.EquityUsInstrumentId, config.EquityExUsInstrumentId,
+                config.BondsInstrumentId, config.LookbackMonths, config.SkipMostRecentMonth, request.CostBps, months }, Json),
+            OutputJson = JsonSerializer.Serialize(result, Json),
         });
         await db.SaveChangesAsync(ct);
         return Result<GemBacktestResult>.Ok(result);

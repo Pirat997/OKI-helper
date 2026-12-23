@@ -42,6 +42,8 @@ builder.Services.AddScoped<RetirementLimitsService>();
 builder.Services.AddScoped<RetirementPlannerService>();
 builder.Services.AddScoped<IkeIkzeComparisonService>();
 builder.Services.AddScoped<GemService>();
+builder.Services.AddScoped<GemMarketHistory>();
+builder.Services.AddScoped<PublicGemService>();
 // Binding failures should return 400, including when the development exception handler is active.
 builder.Services.Configure<RouteHandlerOptions>(o => o.ThrowOnBadRequest = false);
 builder.Services.AddHostedService<MarketDataRefreshWorker>();

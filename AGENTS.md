@@ -47,7 +47,7 @@ src/Oki.Domain/             Entities + enums (incl. UserProfile, AuditLog, `[Enc
 src/Oki.Application/        Ports (IAppDbContext, IClock, ICurrentUser, IEncryptor, IAuditLog, IQuoteProvider + Quote/PricePoint), Result<T>,
                             services: AccountService, InstrumentService, TransactionService, MarketService (default market list),
                             ProfileService, AuditService, ValuationService (account/dashboard valuation, allocation, XIRR), IkeIkzeComparisonService,
-                            GemService (config CRUD, monthly signal compute/persist from PriceBars, rebalance suggestion, backtest)
+                            GemService (saved strategies), GemMarketHistory (provider monthly closes), PublicGemService (stateless signal/backtest)
 src/Oki.Infrastructure/     Persistence/ (AppDbContext incl. [Encrypted] value converters, AppUser, DbInitializer, IdentitySeeder, AuditInterceptor,
                             AuditLogService, Migrations/), Security/AesGcmEncryptor, Quotes/YahooQuoteProvider
                             (cache: quote 1 min, history 10 min), SystemClock, DependencyInjection.AddInfrastructure
@@ -57,7 +57,7 @@ src/Oki.Api/                Composition root + HTTP only
   Endpoints/                Thin endpoints calling Application services; ResultExtensions maps Result<T> -> HTTP
                             (Invalid 400, NotFound 404, Conflict 409 {error}, Forbidden 403 {error}, Unavailable 502); AuthEndpoints (Identity/JWT) lives here;
                             ProfileEndpoints, AdminEndpoints (Admin role only), DashboardEndpoints (/api/dashboard),
-                            IkeIkzeComparisonEndpoints (/api/public/ike-ikze-compare, /api/public/tax-years/{year}), GemEndpoints (/api/gem/*)
+                            IkeIkzeComparisonEndpoints (/api/public/ike-ikze-compare, /api/public/tax-years/{year}), GemEndpoints (/api/gem/* and /api/public/gem/*)
 tests/Oki.Domain.Tests/     PortfolioCalculatorTests, XirrCalculatorTests, retirement and income-tax calculators
 tests/Oki.Api.Tests/        ApiTests.cs (auth, accounts, instruments, market, error handling), TransactionTests.cs (API),
                             SecurityTests.cs (encryptor, roles, audit, profile, lockout, rate limit, startup), ValuationTests.cs,
@@ -71,11 +71,12 @@ web/src/
                             RetirementPage (/retirement): contribution limits, retirement planners and treasury bond register
                             ComparePage (/compare): public IKE vs IKZE decision tool
                             OkiPage (/oki): public OKI information and provisional tax assumptions
-                            GemPage (/gem): GEM configuration, current signal + rebalance suggestion, signal history, backtest chart
+                            PublicGemPage (/gem): instrument selection, latest monthly signal, history and backtest without login
+                            GemPage (/gem/account): saved configuration, signal history and rebalance suggestion vs holdings
   content/retirementAccounts.ts
                             Public IKE/IKZE guide and glossary; rates/limits come from API assumptions
   content/okiAccount.ts     Public OKI guide; threshold and annual rate come from public tax-year config
-  InstrumentPicker.tsx      Searchable instrument combobox (filter/sort, scrollable) used by the transaction form and the Watchlist page
+  InstrumentPicker.tsx      Shared instrument search dialog (filter/sort, scrollable results, keyboard navigation) for GEM, transactions and Watchlist
   style.css                 Tailwind v4 theme tokens (dark) + legacy global stylesheet (migrate to utilities gradually)
 ```
 Dependency rule: Api -> Infrastructure -> Application -> Domain. Domain/Application never reference Identity or ASP.NET.
@@ -130,17 +131,20 @@ Services get the current user through `ICurrentUser`, never from `HttpContext`.
 | POST `/api/treasury-bonds/calculate` | yes | gross PLN valuation and projected calendar for supplied bond terms and `asOf` date |
 | GET/POST `/api/treasury-bonds/holdings`, GET/PUT/DELETE `/api/treasury-bonds/holdings/{id}` | yes | manual holdings in owned IKE/IKZE accounts; GET accepts `?asOf=` |
 | GET/PUT `/api/gem/config` | yes | per-user GEM instrument selection (US/ex-US equities, bonds/cash proxy), lookback months, 12-1 skip flag, rebalance day; missing config -> 404 |
-| GET `/api/gem/status` | yes | computes/persists the latest monthly signal from persisted `PriceBar` history and returns a rebalance suggestion vs current holdings; 404 if unconfigured |
+| GET `/api/gem/status` | yes | fetches instrument history, falls back to saved bars when needed, persists signals and compares the latest available signal vs holdings; 404 if unconfigured |
 | GET `/api/gem/history?take=` | yes | persisted monthly signal history (oldest first, default last 60 months) |
-| POST `/api/gem/backtest` | yes | monthly no-lookahead backtest (`months`, `costBps`) vs a 50/50 US/ex-US buy-and-hold benchmark; 400 if not enough persisted monthly history |
+| POST `/api/gem/backtest` | yes | monthly no-lookahead replay (`months`, `costBps`) vs a monthly-rebalanced 50/50 US/ex-US benchmark; saves a run |
+| GET `/api/public/gem/instruments?q=` | no | search provider listings and system catalog instruments without exposing user-created entries or watchlists |
+| POST `/api/public/gem/signal`, `/api/public/gem/backtest` | no | three provider tickers, optional lookback/skip settings; fetches history on demand. No saved user config or runs. Backtest also accepts `months` and `costBps` |
 
 Default market list lives in `Endpoints/MarketEndpoints.cs` (`Defaults`, with Yahoo symbols like `PKN.WA`, `VWCE.DE`).
 
 ## 7. Status
 In progress:
-- [x] Phase 5: GEM strategy engine. Per-user config (US/ex-US equities + bonds/cash proxy instruments, lookback months, optional 12-1 skip, rebalance day), monthly `GemSignal` history persisted for auditability, current signal + rebalance suggestion vs holdings, and a monthly no-lookahead backtest (CAGR, max drawdown, volatility, Sharpe) vs a 50/50 buy-and-hold benchmark. Needs persisted `PriceBar` monthly history (Phase 3 market refresh) to produce a signal; web `/gem` page with config form, status card, history table and backtest chart.
+- [x] Phase 5: GEM strategy engine. Public `/gem` fetches price history on demand for the chosen instruments, calculates the latest completed month's signal, and can backtest it. `/gem/account` retains saved settings and comparisons with account holdings.
 
 Done:
+- [x] GEM instrument configuration retains selected labels and restores saved tickers; the shared search dialog provides keyboard navigation and a scrollable results list.
 - [x] Phase 9: public `/compare` leads with IKE or IKZE for own deposits, explains limits and compares against brokerage. An improving split appears in a collapsed optional panel. Four refund treatments, distinct-strategy charts, withdrawal explorer and detailed tables remain available. Standalone `/oki` is informational; the Phase 7 OKI planner stays unchanged in `/retirement`.
 - [x] Phase 7: retirement hub with configurable yearly tax rules, deposit warnings and history, after-tax projections vs brokerage, and a six-series treasury bond register with maturity/coupon calendars.
 - [x] Scaffold (API + React/TS + SQLite + tests), dark theme
@@ -165,7 +169,7 @@ The withdrawal explorer reads the selected strategy and refund mode's existing y
 1. **Persisted snapshot/TWR quality:** backfill better historical data, add complete snapshot charts, and implement true time-weighted return (TWR); improve FX fallback/transaction-date FX history.
 2. **Yearly limits (implemented):** review tax-year settings annually; verify OKI legislation before relying on any scenario.
 3. **Polish treasury bonds (implemented):** manual terms and holdings; possible follow-up: historical issue terms and index feeds.
-4. **GEM guide for OKI (implemented):** monthly momentum of US equities vs ex-US equities vs bonds/T-bills (configurable tickers, UCITS equivalents available in Poland), current signal, rebalance suggestion vs holdings, signal history, backtest, disclaimer. Possible follow-up: scheduled monthly computation/notification (ties into Phase 6), currency-converted returns.
+4. **GEM guide for OKI (implemented):** public monthly signal and backtest with automatic history retrieval; optional saved strategy and holdings view for signed-in users. Phase 6 notifications are not implemented and will require sign-in.
 5. **Quality:** CSV import/export, persisted price/account-balance snapshots + portfolio value chart, true time-weighted return (TWR), i18n (PL/EN), responsive/PWA.
 6. **Quote provider hardening:** background refresh + persistent price cache; alternate providers (Stooq, Twelve Data) behind `IQuoteProvider`; handle provider outages gracefully.
 7. **Deployment (only when asked):** multi-stage Dockerfile (API serves built SPA from `web/dist`), Caddy for HTTPS, SQLite on a persistent volume + nightly backup, GitHub Actions CI/CD, strong `Jwt__Key` from env, CORS locked down.
@@ -181,9 +185,9 @@ The withdrawal explorer reads the selected strategy and refund mode's existing y
 - XIRR is money-weighted (external flows to today's value), not a true time-weighted return; TWR needs persisted daily snapshots (planned).
 - Instrument catalog is shared; edits restricted to creator/Admin.
 - Role claims live in the JWT until it expires (24 h); a demoted admin keeps access until then. No refresh tokens.
-- Auth and public API rate limits are per remote IP (public comparison and tax-year lookup use the public policy, default 30 requests/minute); behind a reverse proxy configure forwarded headers first.
+- Auth and public API rate limits are per remote IP (public comparison, tax-year lookup and public GEM share the public policy, default 30 requests/minute); behind a reverse proxy configure forwarded headers first.
 - JWT stored in `localStorage` (simple; revisit if exposed publicly).
 - Single SQLite file; fine for personal use.
 - Migration snapshot entity names were renamed in Phase 0 (`Oki.Domain.*`, `Oki.Infrastructure.Persistence.AppUser`); migration IDs are unchanged. Tailwind preflight is not enabled yet, so legacy CSS and utilities coexist.
 - Valuations are PLN-based using the latest NBP rate (cost basis too); realized P/L is in the instrument currency; positions without a known rate are left unvalued. Market reads are live-first with persisted-bar fallback. TWR is still deferred.
-- GEM momentum/backtest returns are computed from each instrument's native-currency month-end `PriceBar` closes (no PLN conversion), since the signal only needs relative performance; this is fine for ranking but means displayed returns aren't currency-adjusted. The backtest benchmark is a monthly-rebalanced 50/50 US/ex-US equities blend, not a fixed-weight buy-and-hold with static share counts. A signal/backtest needs enough persisted monthly history (`lookbackMonths` + 1 months) for all three configured instruments; until then `/api/gem/status` returns no current signal and `/api/gem/backtest` returns 400.
+- GEM computes native-currency price returns from completed month-end closes (no FX conversion or guaranteed dividend adjustment). Public GEM fetches up to five years of daily history, requires consecutive shared months and identifies missing ticker data. Backtests exclude the warm-up and use a monthly-rebalanced 50/50 US/ex-US benchmark.

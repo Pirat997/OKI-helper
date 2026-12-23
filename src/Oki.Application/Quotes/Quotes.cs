@@ -23,6 +23,7 @@ public record FxQuote(string Currency, decimal Mid);
 
 public static class HistoryRanges
 {
+    public const string GemDaily = "gem-daily";
     private static readonly HashSet<string> Valid = ["1m", "6m", "1y", "5y", "max"];
     public static bool IsValid(string range) => Valid.Contains(range);
 }

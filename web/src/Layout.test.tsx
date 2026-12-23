@@ -25,6 +25,7 @@ describe('Layout', () => {
     expect(screen.getByRole('link', { name: 'Market' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'IKE vs IKZE' })).toHaveAttribute('href', '/compare')
     expect(screen.getByRole('link', { name: 'OKI' })).toHaveAttribute('href', '/oki')
+    expect(screen.getByRole('link', { name: 'GEM strategy' })).toHaveAttribute('href', '/gem')
     expect(screen.queryByRole('link', { name: 'Accounts' })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Retirement' })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Log in' })).toBeInTheDocument()

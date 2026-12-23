@@ -15,16 +15,26 @@ public class WatchlistService(IAppDbContext db, ICurrentUser user, IQuoteProvide
 {
     private static string Provider(Instrument i) => i.ProviderSymbol ?? InstrumentService.DefaultProviderSymbol(i.Market, i.Symbol);
 
-    public async Task<IReadOnlyList<SearchResultDto>> SearchAsync(string? q, CancellationToken ct)
+    public Task<IReadOnlyList<SearchResultDto>> SearchAsync(string? q, CancellationToken ct) =>
+        SearchAsync(q, user.UserId, ct);
+
+    public Task<IReadOnlyList<SearchResultDto>> SearchPublicAsync(string? q, CancellationToken ct) =>
+        SearchAsync(q, null, ct);
+
+    private async Task<IReadOnlyList<SearchResultDto>> SearchAsync(string? q, string? userId, CancellationToken ct)
     {
         q = q?.Trim();
-        var watched = await db.WatchlistItems.Where(w => w.UserId == user.UserId).Select(w => w.InstrumentId).ToListAsync(ct);
+        var watched = userId is null ? [] : await db.WatchlistItems.Where(w => w.UserId == userId).Select(w => w.InstrumentId).ToListAsync(ct);
         var query = db.Instruments.AsQueryable();
+        if (userId is null) query = query.Where(i => i.CreatedByUserId == null);
         if (!string.IsNullOrEmpty(q))
-            query = query.Where(i => EF.Functions.Like(i.Symbol, $"%{q}%") || EF.Functions.Like(i.Name, $"%{q}%") || (i.Isin != null && EF.Functions.Like(i.Isin, $"%{q}%")));
+            query = query.Where(i => EF.Functions.Like(i.Symbol, $"%{q}%") || EF.Functions.Like(i.Name, $"%{q}%")
+                || (i.ProviderSymbol != null && EF.Functions.Like(i.ProviderSymbol, $"%{q}%"))
+                || (i.Isin != null && EF.Functions.Like(i.Isin, $"%{q}%")));
         var catalog = await query.OrderBy(i => i.Symbol).Take(200).ToListAsync(ct);
         var results = catalog
-            .Select(i => new SearchResultDto(i.Id, i.Symbol, i.Name, i.Market.ToString(), i.Type.ToString(), i.Currency, Provider(i), null, watched.Contains(i.Id)))
+            .Select(i => new SearchResultDto(userId is null ? null : i.Id, i.Symbol, i.Name, i.Market.ToString(), i.Type.ToString(),
+                i.Currency, Provider(i), null, watched.Contains(i.Id)))
             .OrderByDescending(r => r.InWatchlist).ThenBy(r => r.Symbol).ToList();
 
         if (q is { Length: >= 2 })

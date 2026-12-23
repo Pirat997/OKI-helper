@@ -131,6 +131,8 @@ export interface GemBacktestInput { months?: number | null; costBps: number }
 export interface GemBacktestPoint { date: string; holding: GemAsset; strategyValue: number; benchmarkValue: number }
 export interface GemBacktestStats { totalReturnPercent: number; cagrPercent: number; maxDrawdownPercent: number; volatilityPercent: number; sharpeRatio: number }
 export interface GemBacktestResult { curve: GemBacktestPoint[]; strategy: GemBacktestStats; benchmark: GemBacktestStats }
+export type PublicGemConfig = Pick<GemConfig, 'equityUsSymbol' | 'equityExUsSymbol' | 'bondsSymbol' | 'lookbackMonths' | 'skipMostRecentMonth'>
+export interface PublicGemSignal { currentSignal: GemSignal; history: GemSignal[] }
 
 const TOKEN_KEY = 'oki.auth'
 
@@ -151,12 +153,13 @@ export class ApiError extends Error {
 
 interface RequestOptions {
   redirectOnUnauthorized?: boolean
+  anonymous?: boolean
 }
 
 export async function request<T>(
-  method: string, url: string, body?: unknown, { redirectOnUnauthorized = true }: RequestOptions = {},
+  method: string, url: string, body?: unknown, { redirectOnUnauthorized = true, anonymous = false }: RequestOptions = {},
 ): Promise<T> {
-  const auth = getAuth()
+  const auth = anonymous ? null : getAuth()
   const res = await fetch(url, {
     method,
     headers: {
@@ -234,4 +237,10 @@ export const api = {
   gemStatus: () => request<GemStatus>('GET', '/api/gem/status'),
   gemHistory: (take = 60) => request<GemSignal[]>('GET', `/api/gem/history?take=${take}`),
   gemBacktest: (r: GemBacktestInput) => request<GemBacktestResult>('POST', '/api/gem/backtest', r),
+  searchPublicGemInstruments: (q: string) =>
+    request<SearchResult[]>('GET', `/api/public/gem/instruments?q=${encodeURIComponent(q)}`, undefined, { anonymous: true }),
+  publicGemSignal: (config: PublicGemConfig) =>
+    request<PublicGemSignal>('POST', '/api/public/gem/signal', config, { anonymous: true }),
+  publicGemBacktest: (input: PublicGemConfig & GemBacktestInput) =>
+    request<GemBacktestResult>('POST', '/api/public/gem/backtest', input, { anonymous: true }),
 }

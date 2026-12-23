@@ -67,13 +67,15 @@ public class StooqQuoteProvider(HttpClient http, IMemoryCache cache, ILogger<Sto
 
     public async Task<IReadOnlyList<PricePoint>?> GetHistoryAsync(string providerSymbol, string range, CancellationToken ct = default)
     {
-        if (!HistoryRanges.IsValid(range) || Map(providerSymbol) is not var (symbol, _)) return null;
+        if (!(HistoryRanges.IsValid(range) || range == HistoryRanges.GemDaily)
+            || Map(providerSymbol) is not var (symbol, _)) return null;
         var key = $"stooq:h:{providerSymbol}:{range}";
         if (cache.TryGetValue(key, out IReadOnlyList<PricePoint>? cached) && cached is not null) return cached;
         var to = DateTime.UtcNow.Date;
         var from = range switch
         {
-            "1m" => to.AddMonths(-1), "6m" => to.AddMonths(-6), "1y" => to.AddYears(-1), "5y" => to.AddYears(-5),
+            "1m" => to.AddMonths(-1), "6m" => to.AddMonths(-6), "1y" => to.AddYears(-1),
+            "5y" or HistoryRanges.GemDaily => to.AddYears(-5),
             _ => new DateTime(2000, 1, 1),
         };
         try

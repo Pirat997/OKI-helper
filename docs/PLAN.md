@@ -173,20 +173,23 @@ Rules carried over from AGENTS.md: migrations mandatory, positions derived (neve
 - Config per user: equity-US / equity-exUS / bonds (+ T-bill/cash proxy) instruments (UCITS available in PL, e.g. CSPX/SXR8, EXUS/IWDA-ex, IBTA/EUNH – user-selected), lookback (12m default, optional 12-1), rebalance day.
 - Domain: relative momentum (US vs exUS), absolute momentum (winner vs T-bill/cash), signal = asset to hold.
 - Monthly `GemSignal` history persisted with inputs (auditability); rebalance suggestion vs current OKI/IKE holdings.
-- Backtest from persisted monthly closes: equity curve, CAGR, max drawdown, volatility, Sharpe, vs buy-and-hold; costs/slippage param.
-- Web: GEM page (current signal, momentum table, history, backtest chart) + disclaimer.
+- Backtest from completed monthly closes: equity curve, CAGR, max drawdown, volatility, Sharpe, vs a 50/50 benchmark; costs/slippage param.
+- Web: GEM page (current signal, momentum table, history, backtest chart) + disclaimer. Configuration shows selected
+  instruments and uses the shared search dialog with scrollable results and type filters.
 
 ## Phase 5 decisions
 
 - `GemConfig` is one row per user (unique `UserId` index); `GemSignal` is persisted per user per month (unique `UserId,Date`),
   storing the trailing returns used and the resulting signal directly (not routed through the generic `CalculationRun`
   table) so the history view has a single source of truth; backtests still log a `CalculationRun` (`Type=GemBacktest`).
-- Momentum uses month-end `PriceBar` closes (last persisted bar of each calendar month) in each instrument's native
-  currency — no PLN conversion — since only relative performance between the three configured instruments matters for
-  the signal. `GET /api/gem/status` recomputes/upserts the full signal history from persisted bars on every call
-  (idempotent), so it stays in sync as more monthly history accumulates from the Phase 3 market refresh.
-- Absolute momentum ties (equal US/ex-US returns) default to holding US equities. With insufficient lookback history
-  the backtest defaults to holding the bonds/cash proxy for that month rather than guessing.
+- `/gem` is public. Search for three instruments and calculate the signal or backtest without signing in or modifying
+  the catalog. Both fetch up to five years of price history from the quote providers on demand and don't save public runs.
+  `/gem/account` is optional and retains saved settings and the holdings comparison; it fetches history with saved
+  `PriceBar` data as a fallback. Notifications are still Phase 6 and require sign-in.
+- Momentum uses the last available close in each completed calendar month of a consecutive shared period. The public
+  signal requires data through the most recently completed month and reports tickers with missing coverage. Returns
+  are in each instrument's native currency and aren't guaranteed to include dividends. Relative momentum ties prefer
+  US equities; the equity winner must strictly beat the bond proxy. The backtest starts after the lookback warm-up.
 - Rebalance suggestion compares the signal's instrument against the user's net positions (across all own accounts) in
   the three configured instruments, derived via `PortfolioCalculator`; it's advisory text, not an automated trade.
 - The backtest benchmark is a monthly-rebalanced 50/50 US/ex-US equities blend (not a fixed-share buy-and-hold); a

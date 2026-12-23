@@ -23,10 +23,10 @@ export default function Layout({ requireAuth = false }: { requireAuth?: boolean 
           <NavLink to="/" end className={linkClass}>Market</NavLink>
           <NavLink to="/compare" className={linkClass}>IKE vs IKZE</NavLink>
           <NavLink to="/oki" className={linkClass}>OKI</NavLink>
+          <NavLink to="/gem" className={linkClass}>GEM strategy</NavLink>
           {auth && <NavLink to="/dashboard" className={linkClass}>Dashboard</NavLink>}
           {auth && <NavLink to="/accounts" className={linkClass}>Accounts</NavLink>}
           {auth && <NavLink to="/retirement" className={linkClass}>Retirement</NavLink>}
-          {auth && <NavLink to="/gem" className={linkClass}>GEM strategy</NavLink>}
           {auth && <NavLink to="/watchlist" className={linkClass}>Watchlist</NavLink>}
           {auth && <NavLink to="/settings" className={linkClass}>Settings</NavLink>}
         </nav>

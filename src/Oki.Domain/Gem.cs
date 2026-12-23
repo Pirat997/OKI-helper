@@ -46,6 +46,7 @@ public record GemBacktestResult(IReadOnlyList<GemBacktestPoint> Curve, GemBackte
 public static class GemCalculator
 {
     public const string Version = "gem-v1";
+    public const string BacktestVersion = "gem-backtest-v2";
     private const decimal StartingValue = 100m;
 
     // Relative momentum picks US vs ex-US; absolute momentum requires the winner to beat the bonds/T-bill proxy,
@@ -71,11 +72,23 @@ public static class GemCalculator
         return startClose == 0 ? null : (closes[end] - startClose) / startClose;
     }
 
-    // Monthly-rebalanced backtest over persisted month-end closes. At the start of each month the holding is decided
+    public static GemMomentumInput? MomentumAt(IReadOnlyList<GemMonthlyCloses> closes, int index, int lookbackMonths, bool skipMostRecentMonth)
+    {
+        var end = index - (skipMostRecentMonth ? 1 : 0);
+        var start = end - lookbackMonths;
+        if (start < 0) return null;
+        var from = closes[start];
+        var to = closes[end];
+        return new((to.EquityUsClose - from.EquityUsClose) / from.EquityUsClose,
+            (to.EquityExUsClose - from.EquityExUsClose) / from.EquityExUsClose,
+            (to.BondsClose - from.BondsClose) / from.BondsClose);
+    }
+
+    // At the start of each month the holding is decided
     // from trailing returns known at the END of the PRIOR month (no lookahead); a round-trip cost (bps) is charged only
-    // when the holding changes. The benchmark is a monthly-rebalanced 50/50 blend of US/ex-US equities (buy-and-hold).
+    // when the holding changes. The benchmark is a monthly-rebalanced 50/50 blend of US/ex-US equities.
     public static GemBacktestResult Backtest(IReadOnlyList<GemMonthlyCloses> months, int lookbackMonths,
-        bool skipMostRecentMonth, decimal costBps)
+        bool skipMostRecentMonth, decimal costBps, bool startAfterWarmup = false)
     {
         if (months.Count < 2) throw new ArgumentException("At least two months of closes are required.", nameof(months));
 
@@ -90,17 +103,13 @@ public static class GemCalculator
         GemAsset? previousHolding = null;
         var costFraction = costBps / 10_000m;
 
-        for (var i = 1; i < months.Count; i++)
+        var firstPeriod = startAfterWarmup ? lookbackMonths + (skipMostRecentMonth ? 2 : 1) : 1;
+        if (firstPeriod >= months.Count) throw new ArgumentException("Not enough history after the lookback.", nameof(months));
+        for (var i = firstPeriod; i < months.Count; i++)
         {
             // Signal decided from trailing returns ending at month i-1 (the start of this holding period).
-            var priorCloses = (Us: usCloses.Take(i).ToList(), ExUs: exUsCloses.Take(i).ToList(), Bonds: bondsCloses.Take(i).ToList());
-            var usReturn = TrailingReturn(priorCloses.Us, lookbackMonths, skipMostRecentMonth);
-            var exUsReturn = TrailingReturn(priorCloses.ExUs, lookbackMonths, skipMostRecentMonth);
-            var bondsReturn = TrailingReturn(priorCloses.Bonds, lookbackMonths, skipMostRecentMonth);
-            // Without enough history yet, default to holding bonds/cash (the safe asset) rather than guessing.
-            var holding = usReturn is not null && exUsReturn is not null && bondsReturn is not null
-                ? ComputeSignal(new GemMomentumInput(usReturn.Value, exUsReturn.Value, bondsReturn.Value))
-                : GemAsset.Bonds;
+            var input = MomentumAt(months, i - 1, lookbackMonths, skipMostRecentMonth);
+            var holding = input is null ? GemAsset.Bonds : ComputeSignal(input);
 
             var assetReturn = holding switch
             {
@@ -108,9 +117,9 @@ public static class GemCalculator
                 GemAsset.EquityExUs => (exUsCloses[i] - exUsCloses[i - 1]) / exUsCloses[i - 1],
                 _ => (bondsCloses[i] - bondsCloses[i - 1]) / bondsCloses[i - 1],
             };
-            if (previousHolding.HasValue && previousHolding.Value != holding) strategyValue *= 1 - costFraction;
-            strategyValue *= 1 + assetReturn;
-            strategyReturns.Add(assetReturn);
+            var factor = (1 + assetReturn) * (previousHolding.HasValue && previousHolding.Value != holding ? 1 - costFraction : 1);
+            strategyValue *= factor;
+            strategyReturns.Add(factor - 1);
             previousHolding = holding;
 
             var benchReturn = ((usCloses[i] - usCloses[i - 1]) / usCloses[i - 1]
@@ -122,9 +131,8 @@ public static class GemCalculator
         }
 
         // Risk-free rate for Sharpe: the average monthly bonds return over the window, annualized.
-        var riskFreeAnnual = bondsCloses.Count > 1
-            ? Enumerable.Range(1, bondsCloses.Count - 1).Average(i => (bondsCloses[i] - bondsCloses[i - 1]) / bondsCloses[i - 1]) * 12
-            : 0m;
+        var riskFreeAnnual = Enumerable.Range(firstPeriod, bondsCloses.Count - firstPeriod)
+            .Average(i => (bondsCloses[i] - bondsCloses[i - 1]) / bondsCloses[i - 1]) * 12;
 
         return new GemBacktestResult(curve,
             Stats(strategyValue, strategyReturns, riskFreeAnnual),

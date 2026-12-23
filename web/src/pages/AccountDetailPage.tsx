@@ -121,7 +121,14 @@ export default function AccountDetailPage() {
     onError: (e: Error) => alert(e.message),
   })
 
-  const submit = (e: FormEvent) => { e.preventDefault(); editingId ? update.mutate(editingId) : add.mutate() }
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (needsInstrument && !form.instrumentId) {
+      setError('Choose an instrument for this transaction.')
+      return
+    }
+    editingId ? update.mutate(editingId) : add.mutate()
+  }
 
   const startEdit = (t: typeof txs[number]) => {
     setOriginal(t)
