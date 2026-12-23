@@ -4,7 +4,7 @@ Guidance for AI coding agents (Copilot, Claude, Cursor, etc.) and humans. Read t
 The full phased development plan (architecture, phases 0–11, decisions vs the PRD) lives in [docs/PLAN.md](docs/PLAN.md); keep both in sync.
 
 ## 1. Product
-Personal, multi-user web app to manage Polish retirement/investment accounts: **IKE, IKZE and OKI** (OKI starts 2027-01-01). Users track stocks, ETFs and Polish treasury bonds, see near-live (delayed) prices for Warsaw (GPW) and USA, and (future) follow a **GEM (Global Equities Momentum)** strategy guide for OKI.
+Personal, multi-user web app to manage Polish retirement/investment accounts: **IKE, IKZE and OKI** (OKI assumptions are provisional). Users track stocks, ETFs and Polish treasury bonds, see near-live (delayed) prices for Warsaw (GPW) and USA, and (future) follow a **GEM (Global Equities Momentum)** strategy guide for OKI.
 - Goal of the author: learn ASP.NET + React/TypeScript (works with Vue at work). Prefer clear, idiomatic code over clever abstractions.
 - Local-only for now. **Do not deploy anything** unless asked. Future target: free/cheap single VPS or Fly.io with Docker + HTTPS.
 - Not financial advice; show disclaimers on strategy features.
@@ -40,10 +40,11 @@ Gotchas:
 ## 4. Repository layout
 ```
 src/Oki.Domain/             Entities + enums (incl. UserProfile, AuditLog, `[Encrypted]` attribute, Roles), Portfolio/PortfolioCalculator (pure logic). No dependencies.
-                            RetirementProjection, RetirementComparison and TreasuryBondCalculator contain pure PLN planning models.
+                            RetirementProjection, IkeIkzeComparison and TreasuryBondCalculator contain pure PLN planning models;
+                            PolishIncomeTax contains shared PIT math and employment taxable-income rules.
 src/Oki.Application/        Ports (IAppDbContext, IClock, ICurrentUser, IEncryptor, IAuditLog, IQuoteProvider + Quote/PricePoint), Result<T>,
                             services: AccountService, InstrumentService, TransactionService, MarketService (default market list),
-                            ProfileService, AuditService, ValuationService (account/dashboard valuation, allocation, XIRR), RetirementComparisonService
+                            ProfileService, AuditService, ValuationService (account/dashboard valuation, allocation, XIRR), IkeIkzeComparisonService
 src/Oki.Infrastructure/     Persistence/ (AppDbContext incl. [Encrypted] value converters, AppUser, DbInitializer, IdentitySeeder, AuditInterceptor,
                             AuditLogService, Migrations/), Security/AesGcmEncryptor, Quotes/YahooQuoteProvider
                             (cache: quote 1 min, history 10 min), SystemClock, DependencyInjection.AddInfrastructure
@@ -53,20 +54,23 @@ src/Oki.Api/                Composition root + HTTP only
   Endpoints/                Thin endpoints calling Application services; ResultExtensions maps Result<T> -> HTTP
                             (Invalid 400, NotFound 404, Conflict 409 {error}, Forbidden 403 {error}, Unavailable 502); AuthEndpoints (Identity/JWT) lives here;
                             ProfileEndpoints, AdminEndpoints (Admin role only), DashboardEndpoints (/api/dashboard),
-                            RetirementComparisonEndpoints (/api/public/retirement-compare)
-tests/Oki.Domain.Tests/     PortfolioCalculatorTests, XirrCalculatorTests, RetirementComparisonTests
+                            IkeIkzeComparisonEndpoints (/api/public/ike-ikze-compare, /api/public/tax-years/{year})
+tests/Oki.Domain.Tests/     PortfolioCalculatorTests, XirrCalculatorTests, retirement and income-tax calculators
 tests/Oki.Api.Tests/        ApiTests.cs (auth, accounts, instruments, market, error handling), TransactionTests.cs (API),
                             SecurityTests.cs (encryptor, roles, audit, profile, lockout, rate limit, startup), ValuationTests.cs,
-                            RetirementComparisonApiTests
+                            IkeIkzeComparisonApiTests
 web/src/
-  api.ts                    Typed fetch client, auth token in localStorage ("oki.auth"), 401 -> /login; retirement comparison types/client
-  App.tsx                   Routes (public vs authenticated), including public /compare
+  api.ts                    Typed fetch client, auth token in localStorage ("oki.auth"), 401 -> /login; IKE/IKZE comparison types/client
+  publicTaxYearApi.ts       Public tax-year assumptions client
+  App.tsx                   Routes (public vs authenticated), including public /compare and /oki
   Layout.tsx                Sidebar layout (Tailwind utilities); Layout.test.tsx = Vitest + Testing Library example
   pages/                    HomePage, StockPage, LoginPage, DashboardPage, AccountsPage, AccountDetailPage, WatchlistPage, SettingsPage
                             RetirementPage (/retirement): contribution limits, retirement planners and treasury bond register
-                            ComparePage (/compare): public seven-strategy retirement comparison, charts, print export and account guide
+                            ComparePage (/compare): public IKE vs IKZE decision tool
+                            OkiPage (/oki): public OKI information and provisional tax assumptions
   content/retirementAccounts.ts
-                            Single source for the public IKE/IKZE/OKI guide and glossary; rates/limits come from API assumptions
+                            Public IKE/IKZE guide and glossary; rates/limits come from API assumptions
+  content/okiAccount.ts     Public OKI guide; threshold and annual rate come from public tax-year config
   InstrumentPicker.tsx      Searchable instrument combobox (filter/sort, scrollable) used by the transaction form and the Watchlist page
   style.css                 Tailwind v4 theme tokens (dark) + legacy global stylesheet (migrate to utilities gradually)
 ```
@@ -98,7 +102,8 @@ Services get the current user through `ICurrentUser`, never from `HttpContext`.
 | Method & path | Auth | Notes |
 |---|---|---|
 | POST `/api/auth/register`, `/api/auth/login` | no | returns `{token,email,displayName}` |
-| POST `/api/public/retirement-compare` | no | deterministic seven-strategy comparison; rate-limited per IP; stateless and does not log inputs |
+| POST `/api/public/ike-ikze-compare` | no | stateless IKE/IKZE comparison using current-year config; no persisted runs or input logging; invalid input or missing year → 400 |
+| GET `/api/public/tax-years/{year}` | no | public tax assumptions for OKI and comparison form hints; missing year → 404 |
 | GET `/api/market/overview` | no | 19 default instruments (GPW/US stocks, ETFs incl. UCITS in EUR) with price, change, % |
 | GET `/api/market/history/{symbol}?range=1m\|6m\|1y\|5y\|max` | no | only known default symbols (not an open proxy) |
 | GET/POST `/api/accounts`, GET/PUT/DELETE `/api/accounts/{id}` | yes | |
@@ -114,7 +119,7 @@ Services get the current user through `ICurrentUser`, never from `HttpContext`.
 | GET `/api/accounts/{id}/snapshots?days=` | yes | owned-account persisted value/cost/cash history (1–3650 days) |
 | GET/PUT `/api/profile` | yes | base currency, locale, tax scale, gross salary (encrypted at rest) |
 | GET `/api/admin/audit-log?take=` | Admin | latest audit entries |
-| GET `/api/retirement/tax-years`, PUT `/api/admin/tax-years/{year}` | yes / Admin | read annual assumptions; create or replace a year's settings (rates are fractions, including `PitLinearRate`) |
+| GET `/api/retirement/tax-years`, PUT `/api/admin/tax-years/{year}` | yes / Admin | read or save annual assumptions (rates are fractions). Omitted employment ZUS, KUP, under-26 relief and `pitLinearRate` keep their stored values on update and use defaults on insert; explicit zero is saved. The original fields remain required. |
 | GET `/api/retirement/contributions?selfEmployed=` | yes | owned wrapper deposits in PLN by account/year; OKI limit is a provisional asset exemption, not a deposit quota |
 | POST `/api/retirement/planners/{wrapper}/project` | yes | IKE, IKZE or OKI scenario; optional seed for Monte Carlo P10/P50/P90; persists encrypted inputs and outputs |
 | GET `/api/retirement/runs`, GET `/api/retirement/runs/{id}` | yes | latest 100 own planner runs or one run with its original assumptions and result |
@@ -125,8 +130,8 @@ Default market list lives in `Endpoints/MarketEndpoints.cs` (`Defaults`, with Ya
 
 ## 7. Status
 Done:
+- [x] Phase 9: public `/compare` leads with IKE or IKZE for own deposits, explains limits and compares against brokerage. An improving split appears in a collapsed optional panel. Four refund treatments, distinct-strategy charts, withdrawal explorer and detailed tables remain available. Standalone `/oki` is informational; the Phase 7 OKI planner stays unchanged in `/retirement`.
 - [x] Phase 7: retirement hub with configurable yearly tax rules, deposit warnings and history, after-tax projections vs brokerage, and a six-series treasury bond register with maturity/coupon calendars.
-- [x] Phase 9a: public IKE/IKZE/OKI comparison API and web page, charts, print export, account guide and tests.
 - [x] Scaffold (API + React/TS + SQLite + tests), dark theme
 - [x] Multi-user register/login (JWT), reject tokens of deleted users
 - [x] Accounts CRUD (IKE/IKZE/OKI)
@@ -141,8 +146,11 @@ Done:
 - [x] Phase 3: persisted `PriceBar`/`FxRate`/`PortfolioSnapshot` entities and migration, Yahoo+Stooq quote fallback, NBP FX provider, 24-hour refresh worker, manual `/api/market/refresh`, account snapshot history API/chart, PLN FX conversion in valuation
 
 ## 8. Roadmap (suggested order)
-See [docs/PLAN.md](docs/PLAN.md) for the authoritative phased plan; the list below is the original short roadmap.
-Phase 9a is complete: the backend and public comparison experience are implemented.
+See [docs/PLAN.md](docs/PLAN.md) for the authoritative phased plan. Phase 9 compares IKE only, IKZE only and both against a same-budget taxable brokerage baseline, with four IKZE refund treatments (reinvest in brokerage, IKE or IKZE, or spend) and no blanket optimizer or persisted recommendations. Budget deposits take priority; a prior-year refund uses remaining wrapper room and excess goes to brokerage. Refunds invested in IKZE feed the next deduction, so the income sweep includes the resulting cap, deduction and early-exit tax boundaries.
+`web/src/pages/compare/strategies.ts` selects the headline and optional plan from the active mode's modeled options. A combined plan must use own deposits in both wrappers and beat both standalone options and brokerage by at least PLN 0.01; exceeding a limit is neither sufficient nor required. Explicitly flag when the IKZE option uses IKE for refunds only.
+When the headline does not fund IKZE or does not beat brokerage, show the existing overall-model income bands separately from the head-to-head break-even. Those API bands include combined plans and brokerage; they do not predict the headline or optional panel. Treat a combined scenario as an alias only when both the budget allocation and modeled refund cash flows match; retain ties between distinct strategies. Chart leader markers describe projected values across scenarios, not headline advice.
+The withdrawal explorer reads the selected strategy and refund mode's existing year series at 5, 10, 15 years and retirement; merge coincident horizons and show later ones as unavailable. Gain/loss is net after tax minus the user's own deposits: retained refunds (including cash due) count in net and gain, while spent refunds count in neither. Keep the recommendation grounded in modeled differences, limits and exit taxes.
+
 1. **Persisted snapshot/TWR quality:** backfill better historical data, add complete snapshot charts, and implement true time-weighted return (TWR); improve FX fallback/transaction-date FX history.
 2. **Yearly limits (implemented):** review tax-year settings annually; verify OKI legislation before relying on any scenario.
 3. **Polish treasury bonds (implemented):** manual terms and holdings; possible follow-up: historical issue terms and index feeds.
@@ -150,9 +158,11 @@ Phase 9a is complete: the backend and public comparison experience are implement
 5. **Quality:** CSV import/export, persisted price/account-balance snapshots + portfolio value chart, true time-weighted return (TWR), i18n (PL/EN), responsive/PWA.
 6. **Quote provider hardening:** background refresh + persistent price cache; alternate providers (Stooq, Twelve Data) behind `IQuoteProvider`; handle provider outages gracefully.
 7. **Deployment (only when asked):** multi-stage Dockerfile (API serves built SPA from `web/dist`), Caddy for HTTPS, SQLite on a persistent volume + nightly backup, GitHub Actions CI/CD, strong `Jwt__Key` from env, CORS locked down.
+8. **PIT-38 brokerage tax helper (separate later task):** estimate annual realized gains and dividends for PIT-38 support; not part of Phase 9 or tax advice.
 
 ## 9. Known limitations / decisions
-- Projections freeze the starting year's nominal rules and begin with zero capital. The public comparison treats gross salary as PIT-taxable income; linear-regime IKZE relief is the configured linear rate times contribution, and early withdrawal is taxed on the PIT scale separately. Health-contribution and ZUS effects are ignored. The 2027 seed carries forward IKE/IKZE values; its OKI asset exemption and annual levy are unverified assumptions. Review settings every year.
+- The public comparison freezes current-year rules and nominal income and starts with zero balances. For employees, it converts gross salary to taxable income using capped pension/disability ZUS, uncapped sickness ZUS, standard KUP and optional under-26 relief applied by age each year. Health contributions are not deductible. Self-employed users enter annual taxable income directly; linear IKZE relief uses the configured linear rate. Early IKZE withdrawals are taxed separately on the PIT scale. The Phase 7 IKZE planner still uses gross as taxable income.
+- The 2027 seed carries forward 2026 employment assumptions and IKE/IKZE values. Its OKI asset exemption threshold and annual levy are provisional, not verified legal rules or a deposit quota. Review settings every year.
 - Contribution history reflects edited/deleted deposits at their recorded PLN exchange rate. Withdrawals and transfers do not restore quota; deposit warnings are advisory, not posting restrictions.
 - Treasury bonds use a separate PLN register, not ledger transactions or dashboard assets. Calendar and redemption amounts are gross estimates using the entered issue terms, a constant CPI/reference-rate assumption and no business-day adjustment.
 - Yahoo endpoint is unofficial and may rate-limit or change; quotes are delayed and cached 1 min.
@@ -160,7 +170,7 @@ Phase 9a is complete: the backend and public comparison experience are implement
 - XIRR is money-weighted (external flows to today's value), not a true time-weighted return; TWR needs persisted daily snapshots (planned).
 - Instrument catalog is shared; edits restricted to creator/Admin.
 - Role claims live in the JWT until it expires (24 h); a demoted admin keeps access until then. No refresh tokens.
-- Auth and public-comparison rate limits are per remote IP (public comparison defaults to 30 requests/minute); behind a reverse proxy configure forwarded headers first.
+- Auth and public API rate limits are per remote IP (public comparison and tax-year lookup use the public policy, default 30 requests/minute); behind a reverse proxy configure forwarded headers first.
 - JWT stored in `localStorage` (simple; revisit if exposed publicly).
 - Single SQLite file; fine for personal use.
 - Migration snapshot entity names were renamed in Phase 0 (`Oki.Domain.*`, `Oki.Infrastructure.Persistence.AppUser`); migration IDs are unchanged. Tailwind preflight is not enabled yet, so legacy CSS and utilities coexist.

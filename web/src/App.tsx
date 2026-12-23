@@ -12,6 +12,7 @@ import SettingsPage from './pages/SettingsPage'
 
 const RetirementPage = lazy(() => import('./pages/RetirementPage'))
 const ComparePage = lazy(() => import('./pages/ComparePage'))
+const OkiPage = lazy(() => import('./pages/OkiPage'))
 
 export default function App() {
   return (
@@ -20,6 +21,7 @@ export default function App() {
         <Route path="/" element={<HomePage />} />
         <Route path="/market/:symbol" element={<StockPage />} />
         <Route path="/compare" element={<Suspense fallback={<p>Loading comparison…</p>}><ComparePage /></Suspense>} />
+        <Route path="/oki" element={<Suspense fallback={<p>Loading OKI guide…</p>}><OkiPage /></Suspense>} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
@@ -35,5 +37,3 @@ export default function App() {
     </Routes>
   )
 }
-
-

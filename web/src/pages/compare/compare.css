@@ -3,7 +3,7 @@
 }
 
 .compare-page .compare-fields {
-  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
 }
 
 .compare-page .compare-fields input,
@@ -13,8 +13,143 @@
   width: 100%;
 }
 
-.compare-dot {
-  background: var(--dot);
+.compare-page .card {
+  min-width: 0;
+  margin-top: 0;
+}
+
+.compare-page label.compare-inline {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+.compare-table-wrap {
+  overflow-x: auto;
+}
+
+.compare-best {
+  box-shadow: inset 0 2px #94a3b8;
+}
+
+.compare-delta-positive {
+  color: #86efac;
+}
+
+.compare-delta-negative {
+  color: #fca5a5;
+}
+
+.compare-delta-neutral {
+  color: #cbd5e1;
+}
+
+.compare-marker {
+  font-weight: bold;
+}
+
+.compare-page .compare-answer {
+  border-color: #347263;
+  background: #172722;
+  gap: 1rem;
+}
+
+.compare-answer-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .75rem 1.5rem;
+}
+
+.compare-answer-header h3 {
+  font-size: clamp(1.45rem, 3vw, 2rem);
+}
+
+.compare-kicker {
+  color: #85e7c7;
+  font-weight: 650;
+}
+
+.compare-answer-header p,
+.compare-plan p {
+  margin: .25rem 0;
+}
+
+.compare-refund-control {
+  max-width: 100%;
+}
+
+.compare-refund-control select {
+  width: 100%;
+}
+
+.compare-metrics,
+.compare-allocation,
+.compare-plan {
+  display: grid;
+  gap: .75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  margin: 0;
+}
+
+.compare-plan {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+}
+
+.compare-plan h4 {
+  margin: 0 0 .45rem;
+}
+
+.compare-metric,
+.compare-allocation > div {
+  border: 1px solid #3b5c53;
+  border-radius: .5rem;
+  padding: .65rem .8rem;
+}
+
+.compare-allocation {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+}
+
+.compare-metric dd,
+.compare-allocation dd {
+  margin: .15rem 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.compare-metric dd {
+  font-size: clamp(1.15rem, 3vw, 1.55rem);
+  font-weight: 700;
+}
+
+.compare-metric-primary {
+  background: #20362e;
+}
+
+.compare-ikze-income,
+.compare-withdrawal-preview {
+  border-top: 1px solid #3b5c53;
+  padding-top: .75rem;
+}
+
+.compare-withdrawal-preview :is(h4, p, ul) {
+  margin: 0 0 .35rem;
+}
+
+.compare-number {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.compare-year-details summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+#comparison-details,
+#compare-answer {
+  scroll-margin-top: 1rem;
 }
 
 @media print {
@@ -39,12 +174,6 @@
     padding: 0 !important;
   }
 
-  .compare-dot {
-    background: var(--dot) !important;
-    print-color-adjust: exact;
-    -webkit-print-color-adjust: exact;
-  }
-
   .compare-page .no-print {
     display: none !important;
   }
@@ -58,11 +187,23 @@
     text-decoration: underline;
   }
 
-  .compare-page section,
-  .compare-page article,
-  .compare-page table,
+  .compare-page h3,
+  .compare-page h4 {
+    break-after: avoid;
+  }
+
+  .compare-page tr,
   .compare-page .compare-chart {
     break-inside: avoid;
+  }
+
+  .compare-page .compare-table-wrap {
+    overflow: visible;
+  }
+
+  .compare-page td,
+  .compare-page th {
+    padding: .3rem;
   }
 
   .compare-page .recharts-text,

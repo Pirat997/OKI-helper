@@ -23,6 +23,8 @@ describe('Layout', () => {
   it('shows only public navigation to anonymous users', () => {
     renderLayout('/')
     expect(screen.getByRole('link', { name: 'Market' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'IKE vs IKZE' })).toHaveAttribute('href', '/compare')
+    expect(screen.getByRole('link', { name: 'OKI' })).toHaveAttribute('href', '/oki')
     expect(screen.queryByRole('link', { name: 'Accounts' })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Retirement' })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Log in' })).toBeInTheDocument()

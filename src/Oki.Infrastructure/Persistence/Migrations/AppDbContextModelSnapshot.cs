@@ -405,6 +405,9 @@ namespace Oki.Infrastructure.Persistence.Migrations
                     b.Property<decimal>("BelkaRate")
                         .HasColumnType("TEXT");
 
+                    b.Property<decimal>("EmploymentKup")
+                        .HasColumnType("TEXT");
+
                     b.Property<decimal>("IkeLimit")
                         .HasColumnType("TEXT");
 
@@ -438,6 +441,18 @@ namespace Oki.Infrastructure.Persistence.Migrations
                     b.Property<decimal>("PitUpperRate")
                         .HasColumnType("TEXT");
 
+                    b.Property<decimal>("YoungReliefLimit")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("ZusAnnualCap")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("ZusPensionDisabilityRate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("ZusSicknessRate")
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Year");
 
                     b.ToTable("TaxYearConfigs");
@@ -447,6 +462,7 @@ namespace Oki.Infrastructure.Persistence.Migrations
                         {
                             Year = 2026,
                             BelkaRate = 0.19m,
+                            EmploymentKup = 3000m,
                             IkeLimit = 28260m,
                             IkzeExitRate = 0.10m,
                             IkzeLimit = 11304m,
@@ -457,12 +473,17 @@ namespace Oki.Infrastructure.Persistence.Migrations
                             PitLinearRate = 0.19m,
                             PitLowerRate = 0.12m,
                             PitThreshold = 120000m,
-                            PitUpperRate = 0.32m
+                            PitUpperRate = 0.32m,
+                            YoungReliefLimit = 85528m,
+                            ZusAnnualCap = 282600m,
+                            ZusPensionDisabilityRate = 0.1126m,
+                            ZusSicknessRate = 0.0245m
                         },
                         new
                         {
                             Year = 2027,
                             BelkaRate = 0.19m,
+                            EmploymentKup = 3000m,
                             IkeLimit = 28260m,
                             IkzeExitRate = 0.10m,
                             IkzeLimit = 11304m,
@@ -473,7 +494,11 @@ namespace Oki.Infrastructure.Persistence.Migrations
                             PitLinearRate = 0.19m,
                             PitLowerRate = 0.12m,
                             PitThreshold = 120000m,
-                            PitUpperRate = 0.32m
+                            PitUpperRate = 0.32m,
+                            YoungReliefLimit = 85528m,
+                            ZusAnnualCap = 282600m,
+                            ZusPensionDisabilityRate = 0.1126m,
+                            ZusSicknessRate = 0.0245m
                         });
                 });
 

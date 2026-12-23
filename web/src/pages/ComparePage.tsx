@@ -1,31 +1,34 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { useMutation } from '@tanstack/react-query'
-import { api, type CompareAssumptions, type RetirementCompareRequest } from '../api'
+import { api, getAuth, type CompareRefundMode, type ComparisonInput } from '../api'
 import AccountGuide from './compare/AccountGuide'
-import CompareCharts from './compare/CompareCharts'
+import CompareCharts, { OutcomeChart } from './compare/CompareCharts'
 import CompareForm from './compare/CompareForm'
-import { Assumptions, ComparisonTable, Hero, RankedStrategies, SensitivityTable } from './compare/CompareResults'
+import { Assumptions, ComparisonTable, Hero, NumbersBreakdown, SensitivityTable } from './compare/CompareResults'
 import EarlyWithdrawalPanel from './compare/EarlyWithdrawalPanel'
-import { EMPLOYMENT_LABELS, pln } from './compare/format'
+import HorizonExplorer from './compare/HorizonExplorer'
+import { EMPLOYMENT_LABELS, REFUND_LABELS, REFUND_MODES, percent, pln } from './compare/format'
+import { compareDecision } from './compare/strategies'
 import { defaultFormValues, validateCompareForm, type CompareField, type CompareFormValues } from './compare/validation'
 import './compare/compare.css'
 
-function InputsSummary({ input }: { input: RetirementCompareRequest }) {
-  const cap = (n: number | null | undefined) => (n != null ? pln(n) : 'legal limit')
+function InputsSummary({ input }: { input: ComparisonInput }) {
   const rows: [string, string][] = [
-    ['Monthly gross salary', pln(input.monthlyGrossSalary)],
-    ['Monthly amount invested', pln(input.monthlyContribution)],
+    input.monthlyGrossSalary != null
+      ? ['Monthly gross salary', pln(input.monthlyGrossSalary)]
+      : ['Yearly taxable income', input.yearlyTaxableIncome == null ? '—' : pln(input.yearlyTaxableIncome)],
+    ['Monthly budget', pln(input.monthlyBudget)],
     ['Employment type', EMPLOYMENT_LABELS[input.employmentType]],
     ['Current age / retirement age', `${input.currentAge} / ${input.retirementAge}`],
-    ['Expected annual return', `${(input.expectedReturn * 100).toLocaleString('pl-PL', { maximumFractionDigits: 2 })}%`],
-    ['IKE / IKZE yearly cap', `${cap(input.ikeYearlyCap)} / ${cap(input.ikzeYearlyCap)}`],
+    ['Expected annual return', percent(input.expectedReturn)],
   ]
+  if (input.youngRelief != null) rows.push(['Under-26 PIT relief', input.youngRelief ? 'Yes, while eligible' : 'No'])
   return (
-    <section className="card" aria-labelledby="inputs-title">
-      <h4 id="inputs-title">Your inputs</h4>
+    <section className="card print-only" aria-labelledby="inputs-title">
+      <h3 id="inputs-title">Your inputs</h3>
       <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[auto_1fr]">
-        {rows.map(([k, v]) => (<Fragment key={k}><dt className="muted">{k}</dt><dd>{v}</dd></Fragment>))}
+        {rows.map(([label, value]) => (<Fragment key={label}><dt>{label}</dt><dd>{value}</dd></Fragment>))}
       </dl>
     </section>
   )
@@ -35,109 +38,121 @@ export default function ComparePage() {
   const [values, setValues] = useState<CompareFormValues>(defaultFormValues)
   const [touched, setTouched] = useState<Set<CompareField>>(new Set())
   const [submitted, setSubmitted] = useState(false)
-  const [lastInput, setLastInput] = useState<RetirementCompareRequest | null>(null)
-  const [assumptions, setAssumptions] = useState<CompareAssumptions | null>(null)
-  const editedCaps = useRef({ ike: false, ikze: false })
+  const [refundMode, setRefundMode] = useState<CompareRefundMode>('Brokerage')
+  const edited = useRef(new Set<CompareField>())
+  const submittedOnce = useRef(false)
+  const resultsHeading = useRef<HTMLHeadingElement>(null)
   const { hash } = useLocation()
+  const authToken = getAuth()?.token
 
-  const compare = useMutation({
-    mutationFn: (input: RetirementCompareRequest) => api.retirementCompare(input),
-    onSuccess: data => {
-      setAssumptions(data.assumptions)
+  const compare = useMutation({ mutationFn: api.ikeIkzeCompare, gcTime: 0 })
+  const result = compare.data
+  const decision = result && compareDecision(result, refundMode)
+  const modelRecommendation = result?.recommendations.find(rec => rec.refundMode === refundMode)
+
+  useEffect(() => {
+    if (result) resultsHeading.current?.focus()
+  }, [result])
+
+  useEffect(() => {
+    if (!authToken) return
+    let active = true
+    // Keep this optional personal prefill local to the page, not in a shared query cache.
+    void api.profile({ redirectOnUnauthorized: false }).then(profile => {
+      if (!active || submittedOnce.current || getAuth()?.token !== authToken) return
       setValues(current => ({
         ...current,
-        ikeYearlyCap: editedCaps.current.ike ? current.ikeYearlyCap : String(data.assumptions.ikeYearlyCap),
-        ikzeYearlyCap: editedCaps.current.ikze ? current.ikzeYearlyCap : String(data.assumptions.ikzeYearlyCap),
+        employmentType: edited.current.has('employmentType') || edited.current.has('monthlyGrossSalary') || edited.current.has('yearlyTaxableIncome')
+          ? current.employmentType : profile.taxScale === 'Linear' ? 'SelfEmployedLinear' : 'Employment',
+        // The profile stores gross salary, never business taxable income.
+        monthlyGrossSalary: edited.current.has('monthlyGrossSalary') || profile.grossSalary == null
+          ? current.monthlyGrossSalary : (profile.grossSalary / 12).toFixed(2),
       }))
-    },
-  })
-  const result = compare.data ?? null
+    }).catch(() => { /* An unavailable profile does not block a public comparison. */ })
+    return () => { active = false }
+  }, [authToken])
 
   useEffect(() => {
     if (hash === '#guide') document.getElementById('guide')?.scrollIntoView?.()
   }, [hash])
 
-  const limits = {
-    ike: assumptions?.ikeLimit ?? null,
-    ikze: assumptions && assumptions.employmentType === values.employmentType ? assumptions.ikzeLimit : null,
-  }
-  const validationValues = {
-    ...values,
-    ikeYearlyCap: editedCaps.current.ike ? values.ikeYearlyCap : '',
-    ikzeYearlyCap: editedCaps.current.ikze ? values.ikzeYearlyCap : '',
-  }
-  const { errors, request } = validateCompareForm(validationValues, limits)
+  const { errors, request } = validateCompareForm(values)
   const visibleErrors = Object.fromEntries(
     Object.entries(errors).filter(([field]) => submitted || touched.has(field as CompareField)),
   )
-
-  const submit = () => {
-    setSubmitted(true)
-    if (!request) return
-    setLastInput(request)
-    compare.reset()
-    compare.mutate(request)
-  }
 
   return (
     <div className="compare-page mx-auto grid max-w-6xl grid-cols-[minmax(0,1fr)] gap-4 p-4">
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2>IKE, IKZE or OKI — which suits you best?</h2>
+          <h2>IKE vs IKZE: which should you open?</h2>
           <p className="muted">
-            Enter your salary and how much you want to invest. We compare every account and combination after tax.{' '}
+            Compare IKE, IKZE or both using the same monthly investment budget.{' '}
             <a href="#guide" className="no-print">Read the account guide</a>
           </p>
         </div>
-        {result && <button type="button" className="no-print" onClick={() => window.print()}>Export PDF</button>}
+        {result && <button type="button" className="no-print" onClick={() => window.print()}>Print / Save PDF</button>}
       </header>
 
       <CompareForm
         values={values}
         errors={visibleErrors}
         pending={compare.isPending}
-        assumptions={assumptions}
         onChange={(field, value) => {
-          if (field === 'ikeYearlyCap') editedCaps.current.ike = true
-          if (field === 'ikzeYearlyCap') editedCaps.current.ikze = true
-          setValues(current => ({
-            ...current,
-            [field]: value,
-            ...(field === 'employmentType' && !editedCaps.current.ikze ? { ikzeYearlyCap: '' } : {}),
-          }))
-          setSubmitted(false)
-          setLastInput(null)
+          edited.current.add(field)
+          setValues(current => ({ ...current, [field]: value }))
           compare.reset()
         }}
-        onTouch={field => setTouched(t => new Set(t).add(field))}
-        onSubmit={submit}
+        onTouch={field => setTouched(current => new Set(current).add(field))}
+        onSubmit={() => {
+          setSubmitted(true)
+          if (!request || compare.isPending) return
+          submittedOnce.current = true
+          compare.mutate(request)
+        }}
       />
 
-      <div aria-live="polite" className="grid grid-cols-[minmax(0,1fr)] gap-4">
-        {compare.isPending && <p role="status">Comparing accounts…</p>}
-        {compare.isError && <p role="alert" className="error">{compare.error.message}</p>}
-        {!result && !compare.isPending && !compare.isError && (
-          <p className="card muted">No results yet. Fill in the form and press “Compare accounts”.</p>
-        )}
-        {result && (
-          <>
-            <Hero result={result} />
-            {lastInput && <InputsSummary input={lastInput} />}
+      {compare.isPending && <p role="status">Comparing accounts…</p>}
+      {compare.isError && <p role="alert" className="error">{compare.error.message}</p>}
+      {result ? (
+        <>
+          {decision && compare.variables && (
+            <Hero result={result} decision={decision} exitAge={compare.variables.retirementAge}
+              headingRef={resultsHeading} refundControl={
+                <label className="compare-refund-control no-print">
+                  What will you do with your IKZE tax refund?
+                  <select value={refundMode} onChange={event => {
+                    const mode = REFUND_MODES.find(mode => mode === event.target.value)
+                    if (mode) setRefundMode(mode)
+                  }}>
+                    {REFUND_MODES.map(mode => <option key={mode} value={mode}>{REFUND_LABELS[mode]}</option>)}
+                  </select>
+                </label>
+              } />
+          )}
+          {compare.variables && <InputsSummary input={compare.variables} />}
+          {compare.variables && <HorizonExplorer result={result} refundMode={refundMode} modelRecommendation={modelRecommendation}
+            currentAge={compare.variables.currentAge} retirementAge={compare.variables.retirementAge} />}
+          <OutcomeChart result={result} refundMode={refundMode} />
+          <CompareCharts result={result} refundMode={refundMode}
+            showIkzeThreshold={decision != null && (decision.single.id !== 'IKZE' || decision.brokerage !== 'behind')} />
+          <section id="comparison-details" className="grid gap-4" aria-labelledby="comparison-details-title">
+            <h3 id="comparison-details-title">Detailed comparison</h3>
+            <NumbersBreakdown result={result} refundMode={refundMode} modelRecommendation={modelRecommendation} />
             <ComparisonTable result={result} />
-            <CompareCharts result={result} />
-            <RankedStrategies result={result} />
-            <EarlyWithdrawalPanel earlyExit={result.earlyExit} assumptions={result.assumptions} />
-            <SensitivityTable result={result} />
+            <EarlyWithdrawalPanel rows={result.earlyExit} refundMode={refundMode} />
+            <SensitivityTable result={result} refundMode={refundMode} />
             <Assumptions assumptions={result.assumptions} engineVersion={result.engineVersion} />
-          </>
-        )}
-      </div>
+          </section>
+        </>
+      ) : !compare.isPending && !compare.isError && (
+        <p className="card muted no-print">Enter your income and choose “Compare accounts” to see the results.</p>
+      )}
 
       <AccountGuide assumptions={result?.assumptions ?? null} />
-
       <p className="muted" role="note">
-        Not financial or tax advice. This is a deterministic illustration in nominal PLN based on the assumptions above; real returns,
-        tax rules and limits change, and OKI rules are provisional. Verify the figures and consult a licensed adviser before deciding.
+        Not financial or tax advice. This illustration uses nominal PLN. Actual returns, tax rules and limits can change.
+        Verify them before deciding.
       </p>
     </div>
   )

@@ -94,9 +94,10 @@ public static class RetirementProjection
             if (age < 18) contribution = Math.Min(contribution, p.AnnualGrossSalary);
             basis += contribution;
             if (contribution > 0) paidYears++;
+            // Phase 7 uses gross salary as the scale-taxable proxy and an uncapped linear refund.
             var refund = wrapper != RetirementWrapper.IKZE ? 0m : p.LinearTax
                 ? c.PitLinearRate * contribution
-                : Pit(p.AnnualGrossSalary, c) - Pit(p.AnnualGrossSalary - contribution, c);
+                : PolishIncomeTax.Pit(p.AnnualGrossSalary, c) - PolishIncomeTax.Pit(p.AnnualGrossSalary - contribution, c);
 
             int cutoff = i + 1 - ikeYears;
             // Once the cutoff reaches the opening date all (unknown-sized) prior payments are old.
@@ -145,9 +146,9 @@ public static class RetirementProjection
                 RetirementWrapper.IKE when !qualified => GainsTax(balance, basis, c),
                 RetirementWrapper.IKZE when qualified => balance * c.IkzeExitRate,
                 // Linear taxpayers: the withdrawal is taxed on the scale on its own, outside business income.
-                RetirementWrapper.IKZE when p.LinearTax => Pit(balance, c),
+                RetirementWrapper.IKZE when p.LinearTax => PolishIncomeTax.Pit(balance, c),
                 // Exit at next anniversary: same gross salary, no further IKZE deduction that year.
-                RetirementWrapper.IKZE => Pit(p.AnnualGrossSalary + balance, c) - Pit(p.AnnualGrossSalary, c),
+                RetirementWrapper.IKZE => PolishIncomeTax.Pit(p.AnnualGrossSalary + balance, c) - PolishIncomeTax.Pit(p.AnnualGrossSalary, c),
                 _ => 0
             };
             net = balance - exitTax + sidecar - GainsTax(sidecar, refundBasis, c);
@@ -159,11 +160,6 @@ public static class RetirementProjection
 
     private static decimal GainsTax(decimal value, decimal basis, TaxYearConfig c) =>
         Math.Max(0, value - basis) * c.BelkaRate;
-
-    // Gross salary proxies scale-taxable income before deduction; ignores ZUS, other reliefs and filing status.
-    private static decimal Pit(decimal income, TaxYearConfig c) =>
-        Math.Max(0, Math.Min(income, c.PitThreshold) - c.PitAllowance) * c.PitLowerRate
-        + Math.Max(0, income - c.PitThreshold) * c.PitUpperRate;
 
     private static void Validate(RetirementWrapper wrapper, ProjectionInput p, TaxYearConfig c)
     {

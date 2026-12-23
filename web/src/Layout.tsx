@@ -21,7 +21,8 @@ export default function Layout({ requireAuth = false }: { requireAuth?: boolean 
         <strong className="px-3 py-2 text-white">OKI Investments</strong>
         <nav aria-label="Main" className="flex flex-col gap-1">
           <NavLink to="/" end className={linkClass}>Market</NavLink>
-          <NavLink to="/compare" className={linkClass}>Compare</NavLink>
+          <NavLink to="/compare" className={linkClass}>IKE vs IKZE</NavLink>
+          <NavLink to="/oki" className={linkClass}>OKI</NavLink>
           {auth && <NavLink to="/dashboard" className={linkClass}>Dashboard</NavLink>}
           {auth && <NavLink to="/accounts" className={linkClass}>Accounts</NavLink>}
           {auth && <NavLink to="/retirement" className={linkClass}>Retirement</NavLink>}

@@ -1,9 +1,9 @@
 // Single source of text for the account guide on /compare#guide.
 // Limits and rates are never written here: use {token} placeholders, filled from the API `assumptions`
-// (tokens: taxYear, ikeLimit, ikzeLimit, okiLimit, okiTaxRate, pitAllowance, pitThreshold, pitLowerRate,
+// (tokens: taxYear, ikeLimit, ikzeLimit, pitAllowance, pitThreshold, pitLowerRate,
 // pitUpperRate, pitLinearRate, belkaRate, ikzeExitRate). Mark anything legally uncertain with "verify".
 
-export type GuideAccountId = 'IKE' | 'IKZE' | 'OKI'
+export type GuideAccountId = 'IKE' | 'IKZE'
 
 export interface GuideAccount {
   id: GuideAccountId
@@ -22,9 +22,9 @@ export interface GuideAccount {
 
 export interface GlossaryEntry { id: string; term: string; definition: string }
 
-export const guideTitle = 'Account guide: IKE, IKZE and OKI'
+export const guideTitle = 'Account guide: IKE and IKZE'
 export const guideIntro =
-  'A short, plain-language overview of the three Polish tax-advantaged retirement wrappers. Limits and rates in this guide come from the same tax configuration as the comparison (run a comparison to fill them in); legal details can change, so verify them with the official sources or your provider before acting.'
+  'An overview of two Polish tax-advantaged retirement accounts. Run a comparison to see the configured limits and rates; verify current rules with official sources or your provider before acting.'
 
 export const guideAccounts: GuideAccount[] = [
   {
@@ -65,7 +65,7 @@ export const guideAccounts: GuideAccount[] = [
     definition:
       'A retirement account in which deposits reduce your income tax in the year you pay them in (the IKZE refund), and a qualified withdrawal is taxed at a low flat exit rate.',
     benefits: [
-      'Each deposit lowers your income tax. On the PIT scale the refund is your marginal rate ({pitLowerRate} up to {pitThreshold} of income, {pitUpperRate} above it), on linear tax it is {pitLinearRate} of the deposit.',
+      'Eligible deposits can lower your income tax. The saving is the difference in tax with and without the deduction, which can span PIT brackets and is limited by the income available to deduct against.',
       'A qualified withdrawal is taxed at only {ikzeExitRate}.',
       'The refund can be reinvested, which raises long-term wealth.',
     ],
@@ -89,34 +89,6 @@ export const guideAccounts: GuideAccount[] = [
       'You can name beneficiaries who can withdraw the balance; the tax rate for them differs from a qualified withdrawal by the owner (verify).',
     typicalInvestor:
       'A person with a meaningful income tax bill, especially in the higher PIT bracket or a self-employed person on linear tax, who can leave the money untouched until retirement.',
-  },
-  {
-    id: 'OKI',
-    name: 'OKI (Osobiste Konto Inwestycyjne) — provisional',
-    provisional: true,
-    definition:
-      'A planned personal investment account that is expected to start in 2027. All rules below are provisional and not legally confirmed — verify them against the final law before relying on them.',
-    benefits: [
-      'Gains are expected to be taxed through a small yearly asset tax on the balance above an exemption instead of the Belka tax at withdrawal (verify).',
-      'No yearly deposit cap in the model; the balance above {okiLimit} is subject to the asset tax of {okiTaxRate} per year (verify).',
-      'Expected to be more flexible for early access than IKE and IKZE (verify).',
-    ],
-    limitations: [
-      'The asset tax of {okiTaxRate} applies to the part of the balance above {okiLimit} (verify the base and the rate).',
-      'Final eligibility rules, provider availability and allowed instruments are not confirmed — verify.',
-    ],
-    qualification: [
-      'Qualification rules for OKI are not final. The comparison assumes the account can be used before retirement without an extra exit tax — verify.',
-    ],
-    earlyWithdrawal: [
-      'The model assumes no extra exit tax for OKI; this is an assumption, not a confirmed legal rule — verify.',
-    ],
-    partialWithdrawals:
-      'Not confirmed. Check the final rules for partial withdrawals before you plan around them (verify).',
-    transfers: 'Not confirmed. Check whether transfers between providers will be supported (verify).',
-    inheritance: 'Not confirmed. Check how the account will be treated in inheritance (verify).',
-    typicalInvestor:
-      'An investor who wants tax-light investing with flexible access, who has used or cannot use IKE and IKZE, or who plans to invest more than their limits allow.',
   },
 ]
 
@@ -142,19 +114,13 @@ export const glossary: GlossaryEntry[] = [
     id: 'refund',
     term: 'IKZE refund',
     definition:
-      'The reduction of your income tax for the year in which you pay into IKZE. It is your marginal tax rate (or the linear rate) times the deposit. The comparison reinvests it in a taxable account.',
+      'The reduction in income tax from an eligible IKZE deposit. The comparison shows what happens if you spend it, invest it in brokerage or use available IKE room.',
   },
   {
     id: 'qualified',
     term: 'Qualified withdrawal',
     definition:
       'A withdrawal that meets the age and paying-in rules of the account, so it gets the favourable tax treatment (verify the current rules).',
-  },
-  {
-    id: 'oki-tax',
-    term: 'OKI asset tax',
-    definition:
-      'A provisional yearly tax of {okiTaxRate} on the OKI balance above {okiLimit}. It replaces tax on gains (verify; not legally confirmed).',
   },
   {
     id: 'effective-return',
